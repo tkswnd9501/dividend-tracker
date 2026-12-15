@@ -13,3 +13,7 @@ GITHUB_REPO = "tkswnd9501/dividend-tracker"
 DISCORD_SYNC_ENABLED = "true"
 
 # Redeploy scheduler using corrected build root.
+
+[[d1_databases]]
+binding = "DB"
+database_name = "dividend-tracker-private"

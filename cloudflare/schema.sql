@@ -1,0 +1,4 @@
+CREATE TABLE IF NOT EXISTS dividends (receipt_key TEXT PRIMARY KEY, date TEXT NOT NULL, symbol TEXT NOT NULL, currency TEXT NOT NULL, amount REAL NOT NULL, gross REAL, tax REAL, fee REAL, source_id TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS login_links (token_hash TEXT PRIMARY KEY, expires INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS sessions (token_hash TEXT PRIMARY KEY, expires INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS login_messages (message_id TEXT PRIMARY KEY);
