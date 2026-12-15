@@ -6,6 +6,8 @@ on:
       - 'scripts/discord_ocr.py'
       - 'scripts/test_discord_ocr.py'
       - '.github/workflows/discord-ocr.yml'
+  schedule:
+    - cron: "*/5 * * * *"
   workflow_dispatch:
     inputs:
       message_link:
