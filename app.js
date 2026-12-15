@@ -83,6 +83,18 @@ function forecast(value,annual,monthly,priceGrowth,divGrowth){
  }
  return result;
 }
+function renderForecastChart(points){
+ const root=$('forecastChart');root.replaceChildren();
+ const ns='http://www.w3.org/2000/svg',svg=document.createElementNS(ns,'svg');
+ svg.setAttribute('viewBox','0 0 1000 320');svg.setAttribute('role','img');svg.setAttribute('aria-label','40년 예상 월 배당 그래프');
+ const annual=points.filter(p=>p.month%12===0),max=Math.max(5000000,...annual.map(p=>Number.isFinite(p.dividend)?p.dividend:0));
+ const top=20,bottom=270,left=85,w=900,step=w/annual.length;
+ function el(tag,attrs,label){const x=document.createElementNS(ns,tag);for(const [k,v] of Object.entries(attrs))x.setAttribute(k,String(v));if(label!==undefined)x.textContent=label;svg.append(x);return x;}
+ for(const target of [0,1000000,3000000,5000000]){const y=bottom-(bottom-top)*target/max;el('line',{x1:left,x2:985,y1:y,y2:y,stroke:'#8190a4','stroke-dasharray':target?'5 4':'0'});el('text',{x:left-7,y:y-3,'text-anchor':'end',fill:'#aab9ce','font-size':12},target/10000+'만');}
+ const year=new Date().getFullYear();
+ annual.forEach((p,i)=>{const h=Math.max(0,Math.min(bottom-top,(bottom-top)*p.dividend/max));const bar=el('rect',{x:left+i*step+2,y:bottom-h,width:Math.max(1,step-4),height:h,fill:'#619aff'});const title=document.createElementNS(ns,'title');title.textContent=(year+i)+'년 · 월 '+money(p.dividend);bar.append(title);if(i%5===0)el('text',{x:left+i*step+step/2,y:290,'text-anchor':'middle',fill:'#aab9ce','font-size':12},year+i);});
+ root.append(svg);
+}
 function renderGoals(annual,points,missing){
  const root=$('goalProgress');root.replaceChildren();
  $('currentDividend').textContent=money(annual/12);
@@ -190,7 +202,7 @@ $('estimateBasis').textContent='실제 등록 보유분 월 '+money(actualAnnual
 let cash=state.cash.reduce((s,c)=>s+c.amount,0);renderAssets(value,annual,missing+estimatedMissing);
 $('dividends').replaceChildren();state.dividends.forEach((d,i)=>{const v=d.amount*(d.currency==='USD'?d.fx:1);received+=v;if(d.date.slice(0,4)===String(new Date().getFullYear())){const month=Number(d.date.slice(5,7))-1;if(month>=0&&month<12)actual[month]+=v;}record($('dividends'),d.date+' · '+d.symbol+' · '+money(v),()=>{state.dividends.splice(i,1);save();});});
 const kpis=$('kpis');kpis.replaceChildren();for(const [k,v] of [['추정 총 자산',value+cash],['추정 주식 평가액',value],['연 예상 배당 (세후)',annual],['월 평균 배당',annual/12],['누적 수령 배당',received]]){const a=node('article','');a.append(node('span',k),node('strong',money(v)));kpis.append(a);} $('goalText').textContent='목표 달성률 '+(state.goal?num(annual/12/state.goal*100)+'%':'미설정')+(missing?' · 시세/환율 누락 '+missing+'종목 (합계 제외)':'');$('monthNote').textContent='최근 12개월 실제 주당 분배금 이력 × 현재 추정 보유 수량 × 현재 환율 × 세후 비율 · 배당락월 기준, 실제 입금월과 다를 수 있음'+(unallocated>0.01?' · 이력 미수집 금액 '+money(unallocated)+' 제외':'');bars('months',months);bars('actual',actual);
-$('projection').replaceChildren();const points=forecast(value,annual,state.contrib+monthlyPlan(),state.priceGrowth,state.divGrowth);renderGoals(annual,points,missing);for(const year of [1,3,5,10,20,30,40]){const p=points[year*12];row($('projection'),[year+'년',money(p.value),money(p.dividend)]);}}
+$('projection').replaceChildren();const points=forecast(value,annual,state.contrib+monthlyPlan(),state.priceGrowth,state.divGrowth);renderGoals(annual,points,missing);renderForecastChart(points);for(const year of [0,1,3,5,10,20,30,40]){const p=points[year*12];row($('projection'),[(year?year+'년 후':'현재')+' · '+(new Date().getFullYear()+year)+'년',money(p.dividend),money(p.dividend*12),money(p.value)]);}}
 $('snapshotDate').addEventListener('change',()=>{const d=$('snapshotDate').value;if(isoDate(d)&&d<=dateNY()){state.snapshotDate=d;save();}else $('snapshotDate').value=state.snapshotDate;});
 fields.forEach(k=>$(k).addEventListener('change',()=>{const n=Number($(k).value),min=k.endsWith('Growth')?-90:0,max=k==='tax'||k.endsWith('Growth')?100:1e15;if(finite(n,min,max)){state[k]=n;save();}else $(k).value=state[k];}));
 function form(id,fn){$(id).addEventListener('submit',e=>{e.preventDefault();try{fn(Object.fromEntries(new FormData(e.target)));save();e.target.reset();if(id==='autoForm')e.target.elements.startDate.value=dateNY();}catch{alert('입력값을 확인하세요.');}});}
