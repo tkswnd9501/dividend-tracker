@@ -24,7 +24,26 @@ for symbol in symbols:
         dps = float(h["Dividends"].sum())
         if not math.isfinite(dps) or dps < 0:
             raise ValueError("invalid dividends")
-        result[symbol] = {"price":price,"currency":currency,"dps":dps,"updated":now}
+        entry = {"price":price,"currency":currency,"dps":dps,"updated":now,
+                 "last_ex":None,"last_amount":None,"next_ex":None,"next_pay":None}
+        divs = h["Dividends"]
+        divs = divs[divs > 0]
+        if not divs.empty:
+            entry["last_ex"] = divs.index[-1].date().isoformat()
+            entry["last_amount"] = float(divs.iloc[-1])
+        try:
+            cal = t.calendar
+            def date_field(key):
+                val = cal.get(key)
+                if isinstance(val, list):
+                    val = val[0] if val else None
+                return val.isoformat()[:10] if hasattr(val, "isoformat") else None
+            if isinstance(cal, dict):
+                entry["next_ex"] = date_field("Ex-Dividend Date")
+                entry["next_pay"] = date_field("Dividend Date")
+        except Exception:
+            pass
+        result[symbol] = entry
     except Exception:
         print("Unavailable:", symbol)
         if symbol in old.get("tickers", {}):

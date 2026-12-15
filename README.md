@@ -1,13 +1,13 @@
 # 배당 트래커
 
-[Stocks](https://github.com/sungjun-kang/Stocks)의 기능 구성을 참고한 독립 구현입니다. GitHub Pages + GitHub Actions만 사용합니다.
+[Stocks](https://github.com/sungjun-kang/Stocks)의 기능 구성을 참고한 독립 구현입니다. GitHub Pages, GitHub Actions 및 Cloudflare 스케줄러를 사용합니다.
 
 ## 시작
 Settings → Pages → Source → GitHub Actions.
 Actions → Market update → Run workflow. 공개 시세만 data/market.json에 저장됩니다.
 개인 보유 수량, 매입가, 배당 기록, 현금은 브라우저 localStorage에 저장됩니다. JSON 백업은 직접 내보내기/가져오기 하세요.
 시장 데이터 수집 대상은 data/tickers.json에서 변경합니다. 종목 목록 자체는 공개됩니다.
-기존 Cloudflare Git 연동은 Dashboard에서 해제해야 합니다. 이 프로젝트는 Worker/D1을 사용하지 않습니다.
+Cloudflare Worker는 cloudflare 디렉터리에서 배포합니다. 기존 Runtime secrets를 사용하며 D1은 사용하지 않습니다. 매일 09:10 KST에 공개 종목의 배당락/지급 일정이 있으면 Discord에 알립니다. 지급 일정이 누락되거나 데이터가 오래되면 알림이 생략됩니다. 실제 계좌 입금 알림이 아닙니다.
 
 ## 주의
 실제 증권 계좌 연결, 주문, 출금 기능 없음. 토큰을 입력하지 않습니다. 브라우저 데이터 삭제 시 복구하려면 백업이 필요합니다.

@@ -18,6 +18,10 @@ async function tick(now, env) {
   if(d>=1 && d<=5 && ((h>=13 && h<=21 && (m===17 || m===47)) || (h===23 && m===17))) {
     try { await dispatch(env,"market.yml"); } catch(e) { console.error("Market:",e.message); }
   }
+  // Daily public dividend calendar notification. No portfolio data or order access.
+  if(h===0 && m===10) {
+    try { await notifyCalendar(now,env); } catch(e) { console.error("Calendar:",e.message); }
+  }
   // Enable only after a private-data sync workflow is implemented.
   if(env.DISCORD_SYNC_ENABLED !== "true") return;
   if(!env.DISCORD_BOT_TOKEN || !env.DISCORD_CHANNEL_ID || !env.DISCORD_OWNER_ID) return;
@@ -27,4 +31,28 @@ async function tick(now, env) {
     const msgs=await r.json();
     if(msgs.some(x=>!x.author?.bot && x.author?.id===env.DISCORD_OWNER_ID && !(x.reactions||[]).some(y=>y.me))) await dispatch(env,"discord-sync.yml");
   } catch(e) { console.error("Discord:",e.message); }
+}
+
+async function notifyCalendar(now,env){
+ if(!env.DISCORD_BOT_TOKEN || !env.DISCORD_CHANNEL_ID) throw new Error("Discord configuration missing");
+ const r=await fetch("https://raw.githubusercontent.com/"+env.GITHUB_REPO+"/main/data/market.json",{headers:{"Cache-Control":"no-cache"}});
+ if(!r.ok) throw new Error("Market data HTTP "+r.status);
+ const data=await r.json();
+ if(!data.updated || now.getTime()-Date.parse(data.updated)>36*3600000) return;
+ const date=now.toISOString().slice(0,10);
+ const lines=[];
+ for(const [ticker,m] of Object.entries(data.tickers||{})){
+   if(!/^[A-Z0-9.^=-]{1,20}$/.test(ticker) || !m.updated || now.getTime()-Date.parse(m.updated)>36*3600000) continue;
+   if(m.next_ex===date || m.last_ex===date) lines.push("📌 "+ticker+" 배당락일"+(m.last_amount!=null?" (최근 주당 배당 "+m.last_amount+" "+m.currency+")":""));
+   if(m.next_pay===date) lines.push("💰 "+ticker+" 배당 지급 예정일 (실제 입금 여부 별도 확인)");
+ }
+ if(!lines.length) return;
+ const url="https://discord.com/api/v10/channels/"+encodeURIComponent(env.DISCORD_CHANNEL_ID)+"/messages";
+ const headers={Authorization:"Bot "+env.DISCORD_BOT_TOKEN,"User-Agent":"DiscordBot (https://github.com/tkswnd9501/dividend-tracker, 1.0)","Content-Type":"application/json"};
+ const marker="[배당 일정 "+date+"]";
+ const hist=await fetch(url+"?limit=100",{headers});
+ if(!hist.ok) throw new Error("Discord history HTTP "+hist.status);
+ if((await hist.json()).some(x=>x.author?.bot&&x.content?.startsWith(marker))) return;
+ const post=await fetch(url,{method:"POST",headers,body:JSON.stringify({content:(marker+"\n"+lines.join("\n")).slice(0,1900),allowed_mentions:{parse:[]},nonce:"calendar-"+date,enforce_nonce:true})});
+ if(!post.ok) throw new Error("Discord send HTTP "+post.status);
 }
