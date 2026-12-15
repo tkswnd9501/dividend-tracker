@@ -7,4 +7,10 @@ preview_urls = false
 directory = "./public"
 binding = "ASSETS"
 run_worker_first = true
-# Add D1 binding DB, Access configuration and protected custom domain before deployment.
+# Access configuration and protected custom domain are required before enabling URLs.
+
+[[d1_databases]]
+binding = "DB"
+database_name = "dividend-tracker-db"
+database_id = "f417dbf0-55bb-4991-8626-72a66ae27228"
+migrations_dir = "migrations"
