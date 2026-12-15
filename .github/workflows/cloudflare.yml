@@ -24,5 +24,34 @@ jobs:
           persist-credentials: false
       - working-directory: cloudflare
         run: npm install --no-audit --no-fund
+      - name: Resolve existing database
+        working-directory: cloudflare
+        run: |
+          set -eu
+          db_id=$(npx wrangler d1 list --json | jq -er '[.[] | select(.name == "dividend-tracker-private")][0].uuid')
+          echo "::add-mask::$db_id"
+          printf '\ndatabase_id = "%s"\n' "$db_id" >> wrangler.toml
+          npx wrangler d1 execute dividend-tracker-private --remote --file=schema.sql
       - working-directory: cloudflare
         run: npx wrangler deploy
+      - name: Verify private sync endpoint
+        env:
+          DISCORD_BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
+        run: |
+          python - <<'PY'
+          import os,hmac,hashlib,urllib.request,urllib.error,json
+          url="https://dividend-tracker.tkswnd9501-c23.workers.dev/api/dividends"
+          origin="https://tkswnd9501.github.io"
+          def check(token=None):
+              headers={"Origin":origin}
+              if token:headers["Authorization"]="Bearer "+token
+              try:
+                  with urllib.request.urlopen(urllib.request.Request(url,headers=headers),timeout=20) as r:
+                      return r.status,json.load(r)
+              except urllib.error.HTTPError as e:return e.code,{}
+          assert check()[0]==401,"Anonymous access not denied"
+          token=hmac.new(os.environ["DISCORD_BOT_TOKEN"].encode(),b"dividend-tracker-readonly-sync-v1",hashlib.sha256).hexdigest()
+          status,data=check(token)
+          assert status==200 and isinstance(data.get("records"),list),"Authenticated sync failed"
+          print("Anonymous denied; authenticated sync OK")
+          PY

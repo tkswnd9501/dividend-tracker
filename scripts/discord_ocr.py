@@ -223,7 +223,7 @@ def main():
                     print("Receipt recognition accepted:",bool(candidate))
         content="[DIVIDEND-OCR v4] "
         if candidate:
-            content+=json.dumps(candidate,ensure_ascii=False,separators=(",",":"))+"\nOCR 후보입니다. 날짜·종목·세후 금액을 확인하세요. 트래커에 직접 등록해 주세요. 자동 저장은 사용하지 않습니다."
+            content+=json.dumps(candidate,ensure_ascii=False,separators=(",",":"))+"\nOCR 후보입니다. 날짜·종목·세후 금액을 확인하세요. 연결된 기존 트래커에서 자동 동기화됩니다. 실제 반영 여부는 트래커에서 확인하세요."
         else:content+="명확한 날짜, 종목, 세후 수령액 및 통화를 확인하지 못했습니다. 자동 등록하지 않습니다."
         call("POST",base,json={"content":content,"message_reference":{"message_id":mid,"fail_if_not_exists":True},"allowed_mentions":{"parse":[],"replied_user":False},"nonce":mid+"-v4","enforce_nonce":True})
         from urllib.parse import quote

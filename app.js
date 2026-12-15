@@ -7,10 +7,10 @@ function validate(s){if(!s||!['holdings','cash','dividends'].every(k=>Array.isAr
 function dateNY(){const parts=Object.fromEntries(new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date()).map(x=>[x.type,x.value]));return parts.year+'-'+parts.month+'-'+parts.day;}
 function isoDate(x){return typeof x==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(x)&&Number.isFinite(Date.parse(x))&&new Date(x).toISOString().slice(0,10)===x;}
 let calendarOverrides={};
-let state=defaults(),market={tickers:{},fx:null};try{const raw=localStorage.getItem(KEY);if(raw)state=validate(JSON.parse(raw));}catch{alert('저장된 기록을 읽지 못했습니다. 기존 데이터를 덮어쓰지 않으려면 백업을 복구하세요.');}
+let localReadFailed=false;let state=defaults(),market={tickers:{},fx:null};try{const raw=localStorage.getItem(KEY);if(raw)state=validate(JSON.parse(raw));}catch{localReadFailed=true;alert('저장된 기록을 읽지 못했습니다. 기존 데이터를 덮어쓰지 않으려면 백업을 복구하세요.');}
 const money=x=>Number.isFinite(x)?Math.round(x).toLocaleString('ko-KR')+'원':'—',num=x=>Number.isFinite(x)?x.toLocaleString('ko-KR',{maximumFractionDigits:6}):'—';
 const fx=()=>state.fx||market.fx||null;
-function save(){try{localStorage.setItem(KEY,JSON.stringify(state));}catch{alert('브라우저 저장 실패. 백업을 내려받으세요.');}render();}
+function save(){if(localReadFailed){alert('기존 기록 보호를 위해 저장을 중단했습니다. 먼저 백업을 복구하세요.');return;}try{localStorage.setItem(KEY,JSON.stringify(state));}catch{alert('브라우저 저장 실패. 백업을 내려받으세요.');}render();}
 function node(tag,value){const n=document.createElement(tag);n.textContent=value;return n;}
 function removeButton(fn){const b=node('button','삭제');b.type='button';b.onclick=()=>{if(confirm('이 기록을 삭제할까요?'))fn();};return b;}
 function row(body,values,fn){const tr=document.createElement('tr');values.forEach(v=>tr.append(node('td',v)));if(fn){const td=document.createElement('td');td.append(removeButton(fn));tr.append(td);}body.append(tr);}
@@ -212,8 +212,53 @@ $('addDeposit').onclick=()=>{state.cash.push({type:'예금',name:'새 예금',am
 $('addSavings').onclick=()=>{state.cash.push({type:'적금',name:'새 적금',amount:0,rate:0,monthly:0,start:'',end:'',exempt:false});save();};
 form('divForm',d=>{const v={date:d.date,symbol:d.symbol.trim().toUpperCase(),amount:Number(d.amount),currency:d.currency,fx:d.currency==='USD'?Number(d.fx):1};if(!symbol(v.symbol)||!finite(v.amount)||!finite(v.fx,0.000001))throw Error();state.dividends.push(v);});
 $('export').onclick=()=>{const url=URL.createObjectURL(new Blob([JSON.stringify(state,null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download='dividend-backup.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};
-$('import').onchange=async e=>{try{const f=e.target.files[0];if(!f||f.size>5000000)throw Error();const next=validate(JSON.parse(await f.text()));if(confirm('현재 기록을 백업 내용으로 교체할까요?')){state=next;syncFields();save();}}catch{alert('올바른 백업 JSON 파일이 아닙니다.');}e.target.value='';};
+$('import').onchange=async e=>{try{const f=e.target.files[0];if(!f||f.size>5000000)throw Error();const next=validate(JSON.parse(await f.text()));if(confirm('현재 기록을 백업 내용으로 교체할까요?')){state=next;localReadFailed=false;syncFields();save();}}catch{alert('올바른 백업 JSON 파일이 아닙니다.');}e.target.value='';};
 async function refresh(){try{const r=await fetch('data/market.json',{cache:'no-store'});if(!r.ok)throw Error();market=await r.json();try{const c=await fetch('data/distribution_schedule.json',{cache:'no-store'});if(c.ok)calendarOverrides=await c.json();}catch{}$('status').textContent=market.updated?'시세 갱신: '+market.updated:'아직 수집된 시세 없음 · GitHub Actions 실행 필요';}catch{$('status').textContent='시세 조회 실패 · 기존 기록은 유지됩니다.';}render();}
 
 
-setInterval(refresh,300000);$('refresh').onclick=refresh;syncFields();$('autoForm').elements.startDate.value=dateNY();render();refresh();
+
+const receiptKey=d=>[d.date,d.symbol,d.currency,d.amount].join(":");
+function hasDetails(d){return [d.gross,d.tax,d.fee].every(x=>finite(x))&&Math.abs(d.gross-d.tax-d.fee-d.amount)<.000001;}
+function mergeReceipts(records,existing,rates){
+ const seen=new Map(existing.map(d=>[receiptKey(d),d]));let added=0,updated=0,missing=0;
+ for(const d of records){
+ if(!d||!isoDate(d.date)||!["VOO","QQQM","SPYI","DIVO","SCHD"].includes(d.symbol)||!["USD","KRW"].includes(d.currency)||!finite(d.amount,.000001,1e10))continue;
+ const k=receiptKey(d),old=seen.get(k);
+ if(old){if(hasDetails(d)&&!hasDetails(old)){Object.assign(old,{gross:d.gross,tax:d.tax,fee:d.fee});updated++;}continue;}
+ const day=Object.keys(rates||{}).filter(k=>k<=d.date&&finite(rates[k],.000001)).sort().pop();
+ const rate=d.currency==="KRW"?1:day?rates[day]:null;if(!rate){missing++;continue;}
+ const row={date:d.date,symbol:d.symbol,amount:d.amount,currency:d.currency,fx:rate,fxDate:d.currency==="USD"?day:d.date,source:"discord",sourceId:d.id};
+ if(hasDetails(d))Object.assign(row,{gross:d.gross,tax:d.tax,fee:d.fee});
+ existing.push(row);seen.set(k,row);added++;
+ }return {added,updated,missing};
+}
+
+const syncEndpoint="https://dividend-tracker.tkswnd9501-c23.workers.dev/api/dividends";
+const syncKey="dividend-tracker-sync-v1";
+let syncBusy=false;
+function getSyncToken(){
+ const m=location.hash.match(/^#sync=([a-f0-9]{64})$/);
+ if(m){localStorage.setItem(syncKey,m[1]);history.replaceState(null,"",location.pathname+location.search);}
+ return localStorage.getItem(syncKey);
+}
+async function syncDiscord(){
+ if(syncBusy||localReadFailed)return;
+ const status=$("syncStatus");let token;
+ try{token=getSyncToken();}catch{status.textContent="브라우저 저장소 접근 실패";return;}
+ if(!token){status.textContent="Discord Bot이 DM으로 보내는 최초 연결 링크를 열면 자동 동기화됩니다.";return;}
+ syncBusy=true;
+ try{
+ const r=await fetch(syncEndpoint,{headers:{Authorization:"Bearer "+token},cache:"no-store",credentials:"omit",redirect:"error"});
+ if(r.status===401)throw Error("auth");if(!r.ok)throw Error("http");
+ const data=await r.json();if(!Array.isArray(data.records))throw Error("shape");
+ const next=structuredClone(state.dividends);
+ const {added,updated,missing}=mergeReceipts(data.records,next,market.fx_daily||{});
+ if(added||updated){
+ const newState={...state,dividends:next};
+ localStorage.setItem(KEY,JSON.stringify(newState));state=newState;render();
+ }
+ status.textContent="Discord 자동 동기화 · 신규 "+added+"건 · 상세 갱신 "+updated+"건"+(missing?" · 환율 대기 "+missing+"건":"");
+ }catch(e){status.textContent=e.message==="auth"?"연결 인증 실패 · 기존 기록 유지":"동기화 실패 · 기존 기록 유지";}finally{syncBusy=false;}
+}
+
+setInterval(refresh,300000);setInterval(syncDiscord,60000);$('refresh').onclick=refresh;syncFields();$('autoForm').elements.startDate.value=dateNY();render();refresh().then(syncDiscord);

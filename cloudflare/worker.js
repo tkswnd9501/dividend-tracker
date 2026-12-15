@@ -1,8 +1,74 @@
+
+const TRACKER_ORIGIN="https://tkswnd9501.github.io";
+const TRACKER_URL=TRACKER_ORIGIN+"/dividend-tracker/";
+const encoder=new TextEncoder();
+async function syncToken(env){
+ if(!env.DISCORD_BOT_TOKEN)throw Error("Missing runtime credential");
+ const key=await crypto.subtle.importKey("raw",encoder.encode(env.DISCORD_BOT_TOKEN),{name:"HMAC",hash:"SHA-256"},false,["sign"]);
+ const bytes=new Uint8Array(await crypto.subtle.sign("HMAC",key,encoder.encode("dividend-tracker-readonly-sync-v1")));
+ return Array.from(bytes,x=>x.toString(16).padStart(2,"0")).join("");
+}
+async function tokenHash(t){return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",encoder.encode(t))),x=>x.toString(16).padStart(2,"0")).join("");}
+function equalToken(a,b){if(a.length!==b.length)return false;let x=0;for(let i=0;i<a.length;i++)x|=a.charCodeAt(i)^b.charCodeAt(i);return x===0;}
+const apiHeaders={"Access-Control-Allow-Origin":TRACKER_ORIGIN,"Access-Control-Allow-Methods":"GET, OPTIONS","Access-Control-Allow-Headers":"Authorization","Vary":"Origin","Cache-Control":"no-store","X-Content-Type-Options":"nosniff","Content-Type":"application/json"};
+function apiResponse(data,status=200){return new Response(JSON.stringify(data),{status,headers:apiHeaders});}
+async function syncApi(req,env){
+ const u=new URL(req.url);
+ if(u.pathname!=="/api/dividends")return new Response("Not found",{status:404});
+ if(req.headers.get("Origin")!==TRACKER_ORIGIN)return apiResponse({},403);
+ if(req.method==="OPTIONS")return new Response(null,{status:204,headers:apiHeaders});
+ if(req.method!=="GET")return apiResponse({},405);
+ const candidate=(req.headers.get("Authorization")||"").match(/^Bearer ([a-f0-9]{64})$/)?.[1];
+ if(!candidate)return apiResponse({},401);
+ if(!equalToken(candidate,await syncToken(env)))return apiResponse({},401);
+ if(!env.DB)return apiResponse({},503);
+ const r=await env.DB.prepare("SELECT date,symbol,currency,amount,gross,tax,fee,source_id AS id FROM dividends ORDER BY date DESC").all();
+ return apiResponse({records:r.results});
+}
+function details(d){const v=[d.gross,d.tax,d.fee];if(v.every(x=>typeof x==="number"&&Number.isFinite(x)&&x>=0)&&Math.abs(d.gross-d.tax-d.fee-d.amount)<0.000001)return v;return [null,null,null];}
+async function ingest(env,records){for(const d of records){const [g,t,f]=details(d);const k=[d.date,d.symbol,d.currency,d.amount].join(":");await env.DB.prepare("INSERT INTO dividends(receipt_key,date,symbol,currency,amount,gross,tax,fee,source_id) VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(receipt_key) DO UPDATE SET gross=COALESCE(excluded.gross,dividends.gross),tax=COALESCE(excluded.tax,dividends.tax),fee=COALESCE(excluded.fee,dividends.fee)").bind(k,d.date,d.symbol,d.currency,d.amount,g,t,f,d.id).run();}}
+
+function extract(msgs,bot,owner){
+ const src=new Map(msgs.map(m=>[m.id,m])),out=new Map();
+ for(const m of msgs){
+ if(m.author?.id!==bot)continue;
+ const o=src.get(m.message_reference?.message_id);
+ if(!o||o.author?.id!==owner||o.author?.bot||!o.attachments?.some(a=>a.content_type?.startsWith("image/")))continue;
+ const match=m.content?.match(/^\[DIVIDEND-OCR(?: v\d+)?\] (\{[^\r\n]+\})/);if(!match)continue;
+ let d;try{d=JSON.parse(match[1]);}catch{continue;}
+ if(!d||!["VOO","QQQM","SPYI","DIVO","SCHD"].includes(d.symbol)||!["USD","KRW"].includes(d.currency)||typeof d.date!=="string"||!/^\d{4}-\d{2}-\d{2}$/.test(d.date)||!Number.isFinite(Date.parse(d.date))||new Date(d.date).toISOString().slice(0,10)!==d.date||typeof d.amount!=="number"||!Number.isFinite(d.amount)||d.amount<=0||d.amount>1e10)continue;
+ const key=[d.date,d.symbol,d.currency,d.amount].join(":");const [gross,tax,fee]=details(d);if(!out.has(key)||out.get(key).gross===null&&gross!==null)out.set(key,{date:d.date,symbol:d.symbol,currency:d.currency,amount:d.amount,id:o.id,gross,tax,fee});
+ }
+ return [...out.values()];
+}
+
+async function syncArchive(env){
+ if(!env.DB||!env.DISCORD_BOT_TOKEN||!env.DISCORD_CHANNEL_ID)return;
+ const headers={Authorization:"Bot "+env.DISCORD_BOT_TOKEN,"User-Agent":"DiscordBot (dividend-tracker, 1.0)","Content-Type":"application/json"};
+ async function call(path,body){
+ const r=await fetch("https://discord.com/api/v10/"+path,{headers,method:body?"POST":"GET",...(body?{body:JSON.stringify(body)}:{})});
+ if(!r.ok)throw Error("Discord HTTP "+r.status);return r.json();
+ }
+ const [identity,ch,recent]=await Promise.all([call("users/@me"),call("channels/"+env.DISCORD_CHANNEL_ID),call("channels/"+env.DISCORD_CHANNEL_ID+"/messages?limit=100")]);
+ if(ch.type!==0||!ch.guild_id)return;
+ const owner=(await call("guilds/"+ch.guild_id)).owner_id;
+ if(!owner||owner===identity.id)return;
+ const records=extract(recent,identity.id,owner);
+ await ingest(env,records);
+ const token=await syncToken(env),marker=await tokenHash(owner+":"+token);
+ if(await env.DB.prepare("SELECT 1 FROM sync_pairing WHERE marker=?").bind(marker).first())return;
+ // Send the private capability only to the verified owner, never to a server channel.
+ const dm=await call("users/@me/channels",{recipient_id:owner});
+ await call("channels/"+dm.id+"/messages",{content:"배당 트래커 최초 연결 (개인 전용 링크, 공유 금지)\n"+TRACKER_URL+"#sync="+token+"\n기존 GitHub Pages에서 열면 이후 배당금이 자동 반영됩니다.",allowed_mentions:{parse:[]},flags:4});
+ await env.DB.prepare("INSERT OR IGNORE INTO sync_pairing(marker) VALUES(?)").bind(marker).run();
+}
+
 // Scheduler only. No public HTTP endpoint or portfolio storage.
 export default {
-  async fetch() { return new Response("Not found", {status:404}); },
+  async fetch(request,env) { try{return await syncApi(request,env);}catch{console.error("Sync API failed");return apiResponse({},503);} },
   async scheduled(event, env, ctx) {
     ctx.waitUntil(tick(new Date(event.scheduledTime), env));
+    ctx.waitUntil(syncArchive(env).catch(()=>console.error("Private dividend sync failed")));
   }
 };
 async function dispatch(env, workflow) {
