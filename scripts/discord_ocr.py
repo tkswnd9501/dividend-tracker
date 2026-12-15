@@ -24,13 +24,28 @@ def parse(text):
 
 def main():
     token,channel,owner=(os.environ[k] for k in ("DISCORD_BOT_TOKEN","DISCORD_CHANNEL_ID","DISCORD_OWNER_ID"))
-    if not all(re.fullmatch(r"\d{17,20}",x) for x in (channel,owner)):raise ValueError()
+    token,channel,owner=token.strip(),channel.strip(),owner.strip()
+    if not token:raise RuntimeError("Bot token missing")
+    if not re.fullmatch(r"\d{17,20}",channel):raise RuntimeError("Channel ID format invalid")
+    if not re.fullmatch(r"\d{17,20}",owner):raise RuntimeError("Owner ID format invalid")
     s=requests.Session();s.headers.update({"Authorization":"Bot "+token,"User-Agent":"DiscordBot (dividend-tracker, 1.0)"})
     base="https://discord.com/api/v10/channels/"+channel+"/messages"
     def call(method,url,**kw):
-        r=s.request(method,url,timeout=20,**kw);r.raise_for_status();return r
-    messages=call("GET",base,params={"limit":100}).json()
+        stage = "bot identity" if url.endswith("/users/@me") else "reaction" if "/reactions/" in url else "channel history" if method=="GET" else "send reply"
+        try:
+            r=s.request(method,url,timeout=20,**kw)
+        except requests.RequestException:
+            raise RuntimeError(stage+": network request failed") from None
+        if not r.ok:
+            code=r.json().get("code") if r.headers.get("Content-Type","").startswith("application/json") else None
+            raise RuntimeError(stage+": HTTP "+str(r.status_code)+" Discord code "+str(code if isinstance(code,int) else "unknown"))
+        return r
     bot=call("GET","https://discord.com/api/v10/users/@me").json()["id"]
+    print("Bot authentication OK")
+    messages=call("GET",base,params={"limit":100}).json()
+    print("Channel history access OK")
+    print("Owner messages:",sum(m.get("author",{}).get("id")==owner for m in messages))
+    print("Owner messages with attachments:",sum(m.get("author",{}).get("id")==owner and bool(m.get("attachments")) for m in messages))
     for m in reversed(messages):
         if m.get("author",{}).get("id")!=owner or m.get("author",{}).get("bot"):continue
         mid=m["id"]
@@ -64,5 +79,8 @@ def main():
         break
 if __name__=="__main__":
     try:main()
-    except Exception:
-        raise SystemExit("OCR job failed; no private details logged") from None
+    except RuntimeError as exc:
+        # Only internally constructed diagnostic messages are allowed.
+        raise SystemExit(str(exc) if re.fullmatch(r"(?:Bot token missing|Channel ID format invalid|Owner ID format invalid|(?:bot identity|reaction|channel history|send reply): (?:network request failed|HTTP \d{3} Discord code (?:\d+|unknown)))",str(exc)) else "OCR runtime failure") from None
+    except Exception as exc:
+        raise SystemExit("OCR job failed: "+type(exc).__name__) from None
