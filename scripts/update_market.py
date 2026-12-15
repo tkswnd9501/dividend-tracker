@@ -26,6 +26,7 @@ for symbol in symbols:
             raise ValueError("invalid dividends")
         entry = {"price":price,"currency":currency,"dps":dps,"updated":now,
                  "last_ex":None,"last_amount":None,"next_ex":None,"next_pay":None}
+        entry["daily_prices"] = {d.date().isoformat():positive(v) for d,v in h["Close"].dropna().items() if math.isfinite(float(v)) and float(v)>0}
         divs = h["Dividends"]
         divs = divs[divs > 0]
         if not divs.empty:
@@ -49,9 +50,12 @@ for symbol in symbols:
         if symbol in old.get("tickers", {}):
             result[symbol] = old["tickers"][symbol]
 try:
-    fx = positive(yf.Ticker("KRW=X").history(period="5d", auto_adjust=False)["Close"].dropna().iloc[-1])
+    fx_hist = yf.Ticker("KRW=X").history(period="1y", auto_adjust=False)["Close"].dropna()
+    fx = positive(fx_hist.iloc[-1])
+    fx_daily = {d.date().isoformat():positive(v) for d,v in fx_hist.items() if math.isfinite(float(v)) and float(v)>0}
 except Exception:
     fx = old.get("fx")
+    fx_daily = old.get("fx_daily", {})
 if not result:
     raise SystemExit("No quotes available")
-path.write_text(json.dumps({"updated":now,"fx":fx,"tickers":result},indent=2,allow_nan=False)+"\n")
+path.write_text(json.dumps({"updated":now,"fx":fx,"fx_daily":fx_daily,"tickers":result},indent=2,allow_nan=False)+"\n")

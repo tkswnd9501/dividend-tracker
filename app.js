@@ -3,7 +3,9 @@ const defaults=()=>({holdings:[],cash:[],dividends:[],autoBuys:[],fx:0,tax:15,go
 const finite=(x,min=0,max=1e15)=>typeof x==='number'&&Number.isFinite(x)&&x>=min&&x<=max;
 const text=(x,n=80)=>typeof x==='string'&&x.length>0&&x.length<=n;
 const symbol=x=>text(x,20)&&/^[A-Z0-9.^=-]+$/.test(x);
-function validate(s){if(!s||!['holdings','cash','dividends'].every(k=>Array.isArray(s[k])&&s[k].length<=10000))throw Error('잘못된 백업');for(const k of ['fx','goal','contrib'])if(!finite(s[k]))throw Error();if(!finite(s.tax,0,100)||!finite(s.priceGrowth,-90,100)||!finite(s.divGrowth,-90,100))throw Error();for(const h of s.holdings)if(!symbol(h.symbol)||!['일반','ISA','연금'].includes(h.account)||!finite(h.qty,0.000001)||!finite(h.cost))throw Error();for(const c of s.cash)if(!text(c.name)||!finite(c.amount)||!finite(c.rate,0,100))throw Error();for(const d of s.dividends)if(!symbol(d.symbol)||!/^\d{4}-\d{2}-\d{2}$/.test(d.date)||!finite(d.amount)||!['USD','KRW'].includes(d.currency)||!finite(d.fx,d.currency==='USD'?0.000001:0))throw Error();if(s.holdings.some(h=>h.costCurrency!==undefined&&!['KRW','USD','LOCAL'].includes(h.costCurrency)))throw Error();if(s.autoBuys===undefined)s.autoBuys=[];if(!Array.isArray(s.autoBuys)||s.autoBuys.length>100||s.autoBuys.some(a=>!symbol(a.symbol)||!finite(a.amount)||!['weekday','weekly','monthly'].includes(a.period)))throw Error();return s;}
+function validate(s){if(!s||!['holdings','cash','dividends'].every(k=>Array.isArray(s[k])&&s[k].length<=10000))throw Error('잘못된 백업');for(const k of ['fx','goal','contrib'])if(!finite(s[k]))throw Error();if(!finite(s.tax,0,100)||!finite(s.priceGrowth,-90,100)||!finite(s.divGrowth,-90,100))throw Error();for(const h of s.holdings)if(!symbol(h.symbol)||!['일반','ISA','연금'].includes(h.account)||!finite(h.qty,0.000001)||!finite(h.cost))throw Error();for(const c of s.cash)if(!text(c.name)||!finite(c.amount)||!finite(c.rate,0,100))throw Error();for(const d of s.dividends)if(!symbol(d.symbol)||!/^\d{4}-\d{2}-\d{2}$/.test(d.date)||!finite(d.amount)||!['USD','KRW'].includes(d.currency)||!finite(d.fx,d.currency==='USD'?0.000001:0))throw Error();if(s.holdings.some(h=>h.costCurrency!==undefined&&!['KRW','USD','LOCAL'].includes(h.costCurrency)))throw Error();if(s.autoBuys===undefined)s.autoBuys=[];if(!Array.isArray(s.autoBuys)||s.autoBuys.length>100||s.autoBuys.some(a=>!symbol(a.symbol)||!finite(a.amount)||!['weekday','weekly','monthly'].includes(a.period)||(a.startDate!==undefined&&!isoDate(a.startDate))))throw Error();for(const a of s.autoBuys)if(!a.startDate)a.startDate=dateNY();return s;}
+function dateNY(){return new Intl.DateTimeFormat('en-CA',{timeZone:'America/New_York',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());}
+function isoDate(x){return typeof x==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(x)&&Number.isFinite(Date.parse(x))&&new Date(x).toISOString().slice(0,10)===x;}
 let state=defaults(),market={tickers:{},fx:null};try{const raw=localStorage.getItem(KEY);if(raw)state=validate(JSON.parse(raw));}catch{alert('저장된 기록을 읽지 못했습니다. 기존 데이터를 덮어쓰지 않으려면 백업을 복구하세요.');}
 const money=x=>Number.isFinite(x)?Math.round(x).toLocaleString('ko-KR')+'원':'—',num=x=>Number.isFinite(x)?x.toLocaleString('ko-KR',{maximumFractionDigits:6}):'—';
 const fx=()=>state.fx||market.fx||null;
@@ -14,6 +16,33 @@ function row(body,values,fn){const tr=document.createElement('tr');values.forEac
 function record(body,value,fn){const div=node('div','');div.className='record';div.append(node('span',value),removeButton(fn));body.append(div);}
 function bars(id,vals){const root=$(id);root.replaceChildren();const max=Math.max(1,...vals);vals.forEach((v,i)=>{const div=node('div','');div.className='bar';const meter=document.createElement('meter');meter.max=max;meter.value=v;div.append(node('span',(i+1)+'월'),meter,node('span',money(v)));root.append(div);});}
 const fields=['fx','tax','goal','contrib','priceGrowth','divGrowth'];function syncFields(){fields.forEach(k=>$(k).value=state[k]);}
+function estimatePlan(a,m,fxDaily,today){
+ const rows=[];if(!isoDate(a.startDate)||!m||!m.daily_prices)return rows;
+ const dates=Object.keys(m.daily_prices).filter(d=>isoDate(d)&&d>=a.startDate&&d<today).sort();
+ const first=new Date(a.startDate+'T00:00:00Z'),weekday=first.getUTCDay(),day=first.getUTCDate();
+ const seen=new Set();
+ for(const d of dates){
+  const dt=new Date(d+'T00:00:00Z');
+  let bucket=d;
+  if(a.period==='weekly'){const monday=new Date(dt);monday.setUTCDate(dt.getUTCDate()-((dt.getUTCDay()+6)%7));bucket=monday.toISOString().slice(0,10);const target=(weekday+6)%7;if((dt.getUTCDay()+6)%7<target)continue;}
+  if(a.period==='monthly'){bucket=d.slice(0,7);const last=new Date(Date.UTC(dt.getUTCFullYear(),dt.getUTCMonth()+1,0)).getUTCDate();if(dt.getUTCDate()<Math.min(day,last))continue;}
+  if(seen.has(bucket))continue;
+  const price=m.daily_prices[d];const rate=m.currency==='KRW'?1:m.currency==='USD'?fxDaily[d]:null;
+  if(!Number.isFinite(price)||price<=0||!Number.isFinite(rate)||rate<=0)continue;
+  seen.add(bucket);rows.push({date:d,symbol:a.symbol,amount:a.amount,qty:a.amount/(price*rate),price,rate});
+ }
+ return rows;
+}
+function renderEstimated(){
+ const root=$('estimatedBuys');root.replaceChildren();
+ let total=0;const today=dateNY();
+ for(const a of state.autoBuys){const m=market.tickers[a.symbol];const rows=estimatePlan(a,m,market.fx_daily||{},today);const sum=rows.reduce((x,r)=>x+r.amount,0),qty=rows.reduce((x,r)=>x+r.qty,0);total+=sum;
+ const rate=m?.currency==='KRW'?1:m?.currency==='USD'?fx():null;
+ const annual=rate&&Number.isFinite(m?.dps)?qty*m.dps*rate*(1-state.tax/100):NaN;
+ row(root,[a.symbol,a.startDate,String(rows.length),money(sum),num(qty),money(annual)]);
+ }
+ $('estimatedTotal').textContent='누적 예상 투자액 '+money(total)+' · 실제 보유 수량과 별도 표시';
+}
 function monthlyPlan(){return state.autoBuys.reduce((sum,a)=>sum+a.amount*(a.period==='weekday'?260/12:a.period==='weekly'?52/12:1),0);}
 function renderAutoBuys(){const root=$('autoBuys');root.replaceChildren();state.autoBuys.forEach((a,i)=>record(root,a.symbol+' · '+money(a.amount)+' / '+({weekday:'평일',weekly:'매주',monthly:'매월'}[a.period]),()=>{state.autoBuys.splice(i,1);save();}));$('planTotal').textContent='예상 월 투자 '+money(monthlyPlan())+' · 연 투자 '+money(monthlyPlan()*12)+' (평일 기준, 휴장일 미반영)';}
 function renderCalendar(){
@@ -22,7 +51,7 @@ function renderCalendar(){
  row(root,[ticker,m.next_ex||'미제공',m.next_pay||'미제공',m.last_ex||'미제공',m.last_amount==null?'—':num(m.last_amount)+' '+m.currency]);
  }
 }
-function render(){renderAutoBuys();renderCalendar();let value=0,annual=0,missing=0,received=0;const months=Array(12).fill(0),actual=Array(12).fill(0);$('holdings').replaceChildren();state.holdings.forEach((h,i)=>{const m=market.tickers[h.symbol],rate=m?.currency==='KRW'?1:m?.currency==='USD'?fx():null;const known=m&&rate&&Number.isFinite(m.price)&&Number.isFinite(m.dps);const v=known?h.qty*m.price*rate:NaN,a=known?h.qty*m.dps*rate*(1-state.tax/100):NaN;if(known){value+=v;annual+=a;months.forEach((_,j)=>months[j]+=a/12);}else missing++;row($('holdings'),[h.symbol,h.account,num(h.qty),num(h.cost)+' '+(h.costCurrency==='KRW'?'KRW':h.costCurrency==='USD'?'USD':m?.currency||''),num(m?.price),money(v),money(known?v-h.qty*h.cost*(h.costCurrency==='KRW'?1:h.costCurrency==='USD'?fx()||NaN:rate):NaN),money(a)],()=>{state.holdings.splice(i,1);save();});});
+function render(){renderEstimated();renderAutoBuys();renderCalendar();let value=0,annual=0,missing=0,received=0;const months=Array(12).fill(0),actual=Array(12).fill(0);$('holdings').replaceChildren();state.holdings.forEach((h,i)=>{const m=market.tickers[h.symbol],rate=m?.currency==='KRW'?1:m?.currency==='USD'?fx():null;const known=m&&rate&&Number.isFinite(m.price)&&Number.isFinite(m.dps);const v=known?h.qty*m.price*rate:NaN,a=known?h.qty*m.dps*rate*(1-state.tax/100):NaN;if(known){value+=v;annual+=a;months.forEach((_,j)=>months[j]+=a/12);}else missing++;row($('holdings'),[h.symbol,h.account,num(h.qty),num(h.cost)+' '+(h.costCurrency==='KRW'?'KRW':h.costCurrency==='USD'?'USD':m?.currency||''),num(m?.price),money(v),money(known?v-h.qty*h.cost*(h.costCurrency==='KRW'?1:h.costCurrency==='USD'?fx()||NaN:rate):NaN),money(a)],()=>{state.holdings.splice(i,1);save();});});
 let cash=0;$('cash').replaceChildren();state.cash.forEach((c,i)=>{cash+=c.amount;record($('cash'),c.name+' · '+money(c.amount)+' · 연 '+num(c.rate)+'%',()=>{state.cash.splice(i,1);save();});});
 $('dividends').replaceChildren();state.dividends.forEach((d,i)=>{const v=d.amount*(d.currency==='USD'?d.fx:1);received+=v;if(d.date.slice(0,4)===String(new Date().getFullYear())){const month=Number(d.date.slice(5,7))-1;if(month>=0&&month<12)actual[month]+=v;}record($('dividends'),d.date+' · '+d.symbol+' · '+money(v),()=>{state.dividends.splice(i,1);save();});});
 const kpis=$('kpis');kpis.replaceChildren();for(const [k,v] of [['총 자산',value+cash],['주식 평가액',value],['연 예상 배당 (세후)',annual],['월 평균 배당',annual/12],['누적 수령 배당',received]]){const a=node('article','');a.append(node('span',k),node('strong',money(v)));kpis.append(a);} $('goalText').textContent='목표 달성률 '+(state.goal?num(annual/12/state.goal*100)+'%':'미설정')+(missing?' · 시세/환율 누락 '+missing+'종목 (합계 제외)':'');bars('months',months);bars('actual',actual);
@@ -30,10 +59,10 @@ $('projection').replaceChildren();let principal=value,baseYield=value?annual/val
 fields.forEach(k=>$(k).addEventListener('change',()=>{const n=Number($(k).value),min=k.endsWith('Growth')?-90:0,max=k==='tax'||k.endsWith('Growth')?100:1e15;if(finite(n,min,max)){state[k]=n;save();}else $(k).value=state[k];}));
 function form(id,fn){$(id).addEventListener('submit',e=>{e.preventDefault();try{fn(Object.fromEntries(new FormData(e.target)));save();e.target.reset();}catch{alert('입력값을 확인하세요.');}});}
 form('holdingForm',d=>{const h={symbol:d.symbol.trim().toUpperCase(),account:d.account,qty:Number(d.qty),cost:Number(d.cost),costCurrency:d.costCurrency};if(!symbol(h.symbol)||!finite(h.qty,0.000001)||!finite(h.cost))throw Error();state.holdings=state.holdings.filter(x=>x.symbol!==h.symbol||x.account!==h.account);state.holdings.push(h);});
-form('autoForm',d=>{const a={symbol:d.symbol,amount:Number(d.amount),period:d.period};if(!symbol(a.symbol)||!finite(a.amount)||!['weekday','weekly','monthly'].includes(a.period))throw Error();state.autoBuys=state.autoBuys.filter(x=>x.symbol!==a.symbol);state.autoBuys.push(a);});
+form('autoForm',d=>{const a={symbol:d.symbol,amount:Number(d.amount),period:d.period,startDate:d.startDate};if(!isoDate(a.startDate)||!symbol(a.symbol)||!finite(a.amount)||!['weekday','weekly','monthly'].includes(a.period))throw Error();state.autoBuys=state.autoBuys.filter(x=>x.symbol!==a.symbol);state.autoBuys.push(a);});
 form('cashForm',d=>{const c={name:d.name.trim(),amount:Number(d.amount),rate:Number(d.rate)};if(!text(c.name)||!finite(c.amount)||!finite(c.rate,0,100))throw Error();state.cash.push(c);});
 form('divForm',d=>{const v={date:d.date,symbol:d.symbol.trim().toUpperCase(),amount:Number(d.amount),currency:d.currency,fx:d.currency==='USD'?Number(d.fx):1};if(!symbol(v.symbol)||!finite(v.amount)||!finite(v.fx,0.000001))throw Error();state.dividends.push(v);});
 $('export').onclick=()=>{const url=URL.createObjectURL(new Blob([JSON.stringify(state,null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download='dividend-backup.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};
 $('import').onchange=async e=>{try{const f=e.target.files[0];if(!f||f.size>5000000)throw Error();const next=validate(JSON.parse(await f.text()));if(confirm('현재 기록을 백업 내용으로 교체할까요?')){state=next;syncFields();save();}}catch{alert('올바른 백업 JSON 파일이 아닙니다.');}e.target.value='';};
 async function refresh(){try{const r=await fetch('data/market.json',{cache:'no-store'});if(!r.ok)throw Error();market=await r.json();$('status').textContent=market.updated?'시세 갱신: '+market.updated:'아직 수집된 시세 없음 · GitHub Actions 실행 필요';}catch{$('status').textContent='시세 조회 실패 · 기존 기록은 유지됩니다.';}render();}
-$('refresh').onclick=refresh;syncFields();render();refresh();
+setInterval(refresh,300000);$('refresh').onclick=refresh;syncFields();$('autoForm').elements.startDate.value=dateNY();render();refresh();
