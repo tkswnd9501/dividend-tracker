@@ -24,10 +24,18 @@ jobs:
           persist-credentials: false
       - working-directory: cloudflare
         run: npm install --no-audit --no-fund
-      - working-directory: cloudflare
-        run: npx wrangler deploy
+      - name: Resolve existing D1 database binding
+        working-directory: cloudflare
+        run: |
+          set -eu
+          db_id=$(npx wrangler d1 list --json | jq -er '[.[] | select(.name == "dividend-tracker-private")][0].uuid')
+          test -n "$db_id"
+          echo "::add-mask::$db_id"
+          printf '\ndatabase_id = "%s"\n' "$db_id" >> wrangler.toml
       - working-directory: cloudflare
         run: npx wrangler d1 execute dividend-tracker-private --remote --file=schema.sql
+      - working-directory: cloudflare
+        run: npx wrangler deploy
       - name: Verify private endpoint denies anonymous requests
         run: |
           code=$(curl -sS -o /dev/null -w '%{http_code}' https://dividend-tracker.tkswnd9501-c23.workers.dev/api/dividends)
