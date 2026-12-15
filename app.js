@@ -37,13 +37,13 @@ function estimatePlan(a,m,fxDaily,today){
 function costKRW(h,m,rate){const currency=h.costCurrency==='LOCAL'||!h.costCurrency?m?.currency:h.costCurrency;return h.qty*h.cost*(currency==='KRW'?1:currency==='USD'?fx()||NaN:NaN);}
 function renderEstimated(){
  const root=$('estimatedBuys');root.replaceChildren();
- let total=0;const today=dateNY();if(!state.autoBuys.length){row(root,['자동매수 계획 없음','—','—','—','—','—']);$('estimatedTotal').textContent='계획을 등록하거나 JSON 백업을 불러오세요.';return;}
- for(const a of state.autoBuys){const m=market.tickers[a.symbol];const rows=estimatePlan(a,m,market.fx_daily||{},today);const sum=rows.reduce((x,r)=>x+r.amount,0),qty=rows.reduce((x,r)=>x+r.qty,0);total+=sum;
+ let total=0,missingHistory=0;const today=dateNY();if(!state.autoBuys.length){row(root,['자동매수 계획 없음','—','—','—','—','—']);$('estimatedTotal').textContent='계획을 등록하거나 JSON 백업을 불러오세요.';return;}
+ for(const a of state.autoBuys){const m=market.tickers[a.symbol];if(!m||!Object.keys(m.daily_prices||{}).length||(m.currency==='USD'&&!Object.keys(market.fx_daily||{}).length)){missingHistory++;row(root,[a.symbol,a.startDate,'시세 수집 필요','—','—','—']);continue;}const rows=estimatePlan(a,m,market.fx_daily||{},today);const sum=rows.reduce((x,r)=>x+r.amount,0),qty=rows.reduce((x,r)=>x+r.qty,0);total+=sum;
  const rate=m?.currency==='KRW'?1:m?.currency==='USD'?fx():null;
  const annual=rate&&Number.isFinite(m?.dps)?qty*m.dps*rate*(1-state.tax/100):NaN;
  row(root,[a.symbol,a.startDate,String(rows.length),money(sum),num(qty),money(annual)]);
  }
- $('estimatedTotal').textContent='누적 예상 투자액 '+money(total)+' · 실제 보유 수량과 별도 표시';
+ $('estimatedTotal').textContent='누적 예상 투자액 '+money(total)+' · 실제 보유 수량과 별도 표시'+(missingHistory?' · '+missingHistory+'종목 일별 데이터 미수집 (합계 제외)':'');
 }
 function monthlyPlan(){return state.autoBuys.reduce((sum,a)=>sum+a.amount*(a.period==='weekday'?260/12:a.period==='weekly'?52/12:1),0);}
 function renderAutoBuys(){const root=$('autoBuys');root.replaceChildren();state.autoBuys.forEach((a,i)=>record(root,a.symbol+' · '+a.startDate+' 시작 · '+money(a.amount)+' / '+({weekday:'평일',weekly:'매주',monthly:'매월'}[a.period]),()=>{state.autoBuys.splice(i,1);save();}));$('planTotal').textContent='예상 월 투자 '+money(monthlyPlan())+' · 연 투자 '+money(monthlyPlan()*12)+' (평일 기준, 휴장일 미반영)';}

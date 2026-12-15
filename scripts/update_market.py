@@ -46,7 +46,7 @@ for symbol in symbols:
             pass
         result[symbol] = entry
     except Exception:
-        print("Unavailable:", symbol)
+        print("Unavailable:", symbol, type(__import__("sys").exc_info()[1]).__name__)
         if symbol in old.get("tickers", {}):
             result[symbol] = old["tickers"][symbol]
 try:
@@ -58,4 +58,12 @@ except Exception:
     fx_daily = old.get("fx_daily", {})
 if not result:
     raise SystemExit("No quotes available")
+if not fx_daily:
+    raise SystemExit("Historical FX unavailable; keeping previous market file")
+missing = [s for s in symbols if not result.get(s, {}).get("daily_prices")]
+if missing:
+    raise SystemExit("Historical prices unavailable: " + ", ".join(missing))
+print("Historical FX rows:", len(fx_daily))
+for s in symbols:
+    print(s, "historical price rows:", len(result[s]["daily_prices"]))
 path.write_text(json.dumps({"updated":now,"fx":fx,"fx_daily":fx_daily,"tickers":result},indent=2,allow_nan=False)+"\n")
