@@ -61,13 +61,17 @@ function renderCalendar(){
  }
 }
 // Regular expected distribution months; not confirmed future payment dates.
-const PAY_MONTHS={VOO:[3,6,9,12],QQQM:[3,6,9,12],SCHD:[3,6,9,12],DIVO:[1,2,3,4,5,6,7,8,9,10,11,12],SPYI:[1,2,3,4,5,6,7,8,9,10,11,12]};
-function allocateMonthly(months,ticker,annual){
- const schedule=PAY_MONTHS[ticker]||[];
- if(!schedule.length)return annual;
- for(const month of schedule)months[month-1]+=annual/schedule.length;
- return 0;
+function allocateMonthly(months,m,qty,rate,tax){
+ if(!Array.isArray(m?.distribution_history))return qty*m.dps*rate*(1-tax/100);
+ let allocated=0;
+ for(const d of m.distribution_history){
+  if(!isoDate(d.ex_date)||!Number.isFinite(d.amount)||d.amount<=0)continue;
+  const amount=qty*d.amount*rate*(1-tax/100);
+  months[Number(d.ex_date.slice(5,7))-1]+=amount;allocated+=amount;
+ }
+ return Math.max(0,qty*m.dps*rate*(1-tax/100)-allocated);
 }
+
 function forecast(value,annual,monthly,priceGrowth,divGrowth){
  const result=[{month:0,value,dividend:annual/12}];
  let principal=value;const baseYield=value>0?annual/value:0;
@@ -170,7 +174,7 @@ function renderHolding(h,i,m,rate){
  cell(h.account);cell(num(h.qty));cell(quote(h.cost,currency));cell(quote(m?.price,m?.currency));cell(pct(x.dayPct,true),x.dayPct);cell(money(x.value));cell((x.profit>0?'+':'')+money(x.profit),x.profit);cell(pct(x.returnPct,true),x.returnPct);cell(pct(x.yoc));cell(quote(m?.dps,m?.currency));cell(pct(x.yieldPct));cell(money(x.net));
  const action=document.createElement('td');action.append(removeButton(()=>{state.holdings.splice(i,1);save();}));tr.append(action);$('holdings').append(tr);
 }
-function render(){renderEstimated();renderAutoBuys();renderCalendar();let value=0,annual=0,missing=0,received=0,unallocated=0;const months=Array(12).fill(0),actual=Array(12).fill(0);$('holdings').replaceChildren();state.holdings.forEach((h,i)=>{const m=market.tickers[h.symbol],rate=m?.currency==='KRW'?1:m?.currency==='USD'?fx():null;const known=m&&rate&&Number.isFinite(m.price)&&Number.isFinite(m.dps);const v=known?h.qty*m.price*rate:NaN,a=known?h.qty*m.dps*rate*(1-state.tax/100):NaN;if(known){value+=v;annual+=a;unallocated+=allocateMonthly(months,h.symbol,a);}else missing++;renderHolding(h,i,m,rate);});
+function render(){renderEstimated();renderAutoBuys();renderCalendar();let value=0,annual=0,missing=0,received=0,unallocated=0;const months=Array(12).fill(0),actual=Array(12).fill(0);$('holdings').replaceChildren();state.holdings.forEach((h,i)=>{const m=market.tickers[h.symbol],rate=m?.currency==='KRW'?1:m?.currency==='USD'?fx():null;const known=m&&rate&&Number.isFinite(m.price)&&Number.isFinite(m.dps);const v=known?h.qty*m.price*rate:NaN,a=known?h.qty*m.dps*rate*(1-state.tax/100):NaN;if(known){value+=v;annual+=a;unallocated+=allocateMonthly(months,m,h.qty,rate,state.tax);}else missing++;renderHolding(h,i,m,rate);});
 const actualAnnual=annual;let estimatedValue=0,estimatedAnnual=0,estimatedMissing=0;
 for(const plan of state.autoBuys){
  const m=market.tickers[plan.symbol],rate=m?.currency==='USD'?fx():m?.currency==='KRW'?1:null;
@@ -179,13 +183,13 @@ for(const plan of state.autoBuys){
  const qty=rows.reduce((sum,r)=>sum+r.qty,0);
  if(!Number.isFinite(m.price)||!Number.isFinite(m.dps)){estimatedMissing++;continue;}
  const v=qty*m.price*rate,a=qty*m.dps*rate*(1-state.tax/100);
- estimatedValue+=v;estimatedAnnual+=a;unallocated+=allocateMonthly(months,plan.symbol,a);
+ estimatedValue+=v;estimatedAnnual+=a;unallocated+=allocateMonthly(months,m,qty,rate,state.tax);
 }
 value+=estimatedValue;annual+=estimatedAnnual;
 $('estimateBasis').textContent='실제 등록 보유분 월 '+money(actualAnnual/12)+' + 기준일 이후 예상 매수분 월 '+money(estimatedAnnual/12)+' · '+state.snapshotDate+' 미국 거래일부터 추가 추정'+(estimatedMissing?' · '+estimatedMissing+'종목 시세 미수집':'');
 let cash=state.cash.reduce((s,c)=>s+c.amount,0);renderAssets(value,annual,missing+estimatedMissing);
 $('dividends').replaceChildren();state.dividends.forEach((d,i)=>{const v=d.amount*(d.currency==='USD'?d.fx:1);received+=v;if(d.date.slice(0,4)===String(new Date().getFullYear())){const month=Number(d.date.slice(5,7))-1;if(month>=0&&month<12)actual[month]+=v;}record($('dividends'),d.date+' · '+d.symbol+' · '+money(v),()=>{state.dividends.splice(i,1);save();});});
-const kpis=$('kpis');kpis.replaceChildren();for(const [k,v] of [['추정 총 자산',value+cash],['추정 주식 평가액',value],['연 예상 배당 (세후)',annual],['월 평균 배당',annual/12],['누적 수령 배당',received]]){const a=node('article','');a.append(node('span',k),node('strong',money(v)));kpis.append(a);} $('goalText').textContent='목표 달성률 '+(state.goal?num(annual/12/state.goal*100)+'%':'미설정')+(missing?' · 시세/환율 누락 '+missing+'종목 (합계 제외)':'');$('monthNote').textContent='통상 지급월 기준 예상치 · 최근 12개월 주당 분배금 합계를 지급 횟수로 나눔'+(unallocated?' · 지급월 미확인 금액 '+money(unallocated)+' 제외':'')+' · 실제 입금월 및 금액은 달라질 수 있음';bars('months',months);bars('actual',actual);
+const kpis=$('kpis');kpis.replaceChildren();for(const [k,v] of [['추정 총 자산',value+cash],['추정 주식 평가액',value],['연 예상 배당 (세후)',annual],['월 평균 배당',annual/12],['누적 수령 배당',received]]){const a=node('article','');a.append(node('span',k),node('strong',money(v)));kpis.append(a);} $('goalText').textContent='목표 달성률 '+(state.goal?num(annual/12/state.goal*100)+'%':'미설정')+(missing?' · 시세/환율 누락 '+missing+'종목 (합계 제외)':'');$('monthNote').textContent='최근 12개월 실제 주당 분배금 이력 × 현재 추정 보유 수량 × 현재 환율 × 세후 비율 · 배당락월 기준, 실제 입금월과 다를 수 있음'+(unallocated>0.01?' · 이력 미수집 금액 '+money(unallocated)+' 제외':'');bars('months',months);bars('actual',actual);
 $('projection').replaceChildren();const points=forecast(value,annual,state.contrib+monthlyPlan(),state.priceGrowth,state.divGrowth);renderGoals(annual,points,missing);for(const year of [1,3,5,10,20,30,40]){const p=points[year*12];row($('projection'),[year+'년',money(p.value),money(p.dividend)]);}}
 $('snapshotDate').addEventListener('change',()=>{const d=$('snapshotDate').value;if(isoDate(d)&&d<=dateNY()){state.snapshotDate=d;save();}else $('snapshotDate').value=state.snapshotDate;});
 fields.forEach(k=>$(k).addEventListener('change',()=>{const n=Number($(k).value),min=k.endsWith('Growth')?-90:0,max=k==='tax'||k.endsWith('Growth')?100:1e15;if(finite(n,min,max)){state[k]=n;save();}else $(k).value=state[k];}));

@@ -29,6 +29,7 @@ for symbol in symbols:
         entry["daily_prices"] = {d.date().isoformat():positive(v) for d,v in h["Close"].dropna().items() if math.isfinite(float(v)) and float(v)>0}
         divs = h["Dividends"]
         divs = divs[divs > 0]
+        entry["distribution_history"] = [{"ex_date": d.date().isoformat(), "amount": positive(v)} for d,v in divs.items()]
         if not divs.empty:
             entry["last_ex"] = divs.index[-1].date().isoformat()
             entry["last_amount"] = float(divs.iloc[-1])
