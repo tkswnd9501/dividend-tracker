@@ -216,33 +216,4 @@ $('import').onchange=async e=>{try{const f=e.target.files[0];if(!f||f.size>50000
 async function refresh(){try{const r=await fetch('data/market.json',{cache:'no-store'});if(!r.ok)throw Error();market=await r.json();try{const c=await fetch('data/distribution_schedule.json',{cache:'no-store'});if(c.ok)calendarOverrides=await c.json();}catch{}$('status').textContent=market.updated?'시세 갱신: '+market.updated:'아직 수집된 시세 없음 · GitHub Actions 실행 필요';}catch{$('status').textContent='시세 조회 실패 · 기존 기록은 유지됩니다.';}render();}
 
 
-const privateHost="dividend-tracker.tkswnd9501-c23.workers.dev";
-const receiptKey=d=>[d.date,d.symbol,d.currency,d.amount].join(":");
-function hasDetails(d){return [d.gross,d.tax,d.fee].every(x=>finite(x))&&Math.abs(d.gross-d.tax-d.fee-d.amount)<.000001;}
-function mergeReceipts(records,existing,rates){
- const seen=new Map(existing.map(d=>[receiptKey(d),d]));let added=0,updated=0,missing=0;
- for(const d of records){
- if(!d||!isoDate(d.date)||!["VOO","QQQM","SPYI","DIVO","SCHD"].includes(d.symbol)||!["USD","KRW"].includes(d.currency)||!finite(d.amount,.000001,1e10))continue;
- const k=receiptKey(d),old=seen.get(k);
- if(old){if(hasDetails(d)&&!hasDetails(old)){Object.assign(old,{gross:d.gross,tax:d.tax,fee:d.fee});updated++;}continue;}
- const day=Object.keys(rates||{}).filter(k=>k<=d.date&&finite(rates[k],.000001)).sort().pop();
- const rate=d.currency==="KRW"?1:day?rates[day]:null;if(!rate){missing++;continue;}
- const row={date:d.date,symbol:d.symbol,amount:d.amount,currency:d.currency,fx:rate,fxDate:d.currency==="USD"?day:d.date,source:"discord",sourceId:d.id};
- if(hasDetails(d))Object.assign(row,{gross:d.gross,tax:d.tax,fee:d.fee});
- existing.push(row);seen.set(k,row);added++;
- }return {added,updated,missing};
-}
-let syncBusy=false;
-async function syncDiscord(){
- if(location.hostname!==privateHost||syncBusy)return;syncBusy=true;
- try{const r=await fetch("/api/dividends",{cache:"no-store",credentials:"same-origin"});if(r.status===401){location.assign("/login");return;}if(!r.ok)throw Error("HTTP "+r.status);
- const data=await r.json();if(!Array.isArray(data.records))throw Error();
- const {added,updated,missing}=mergeReceipts(data.records,state.dividends,market.fx_daily||{});
- if(added||updated)save();
- $("syncStatus").textContent="비공개 DB 동기화 완료 · 신규 "+added+"건 · 상세 갱신 "+updated+"건"+(missing?" · 환율 대기 "+missing+"건":"");
- }catch{$("syncStatus").textContent="동기화 실패 · 기존 기록 유지";}finally{syncBusy=false;}
-}
-if(location.hostname===privateHost){$("privateLink").hidden=true;setInterval(syncDiscord,60000);}else{$("syncStatus").textContent="기존 브라우저 기록 · 비공개 트래커에서 자동 동기화";}
-
-
-setInterval(refresh,300000);$('refresh').onclick=refresh;syncFields();$('autoForm').elements.startDate.value=dateNY();render();refresh().then(syncDiscord);
+setInterval(refresh,300000);$('refresh').onclick=refresh;syncFields();$('autoForm').elements.startDate.value=dateNY();render();refresh();
