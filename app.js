@@ -68,11 +68,44 @@ function allocateMonthly(months,ticker,annual){
  for(const month of schedule)months[month-1]+=annual/schedule.length;
  return 0;
 }
+function forecast(value,annual,monthly,priceGrowth,divGrowth){
+ const result=[{month:0,value,dividend:annual/12}];
+ let principal=value;const baseYield=value>0?annual/value:0;
+ for(let month=1;month<=480;month++){
+  const year=Math.floor((month-1)/12);
+  const y=baseYield*Math.pow((1+divGrowth/100)/(1+priceGrowth/100),year);
+  principal=principal*Math.pow(1+priceGrowth/100,1/12)+principal*y/12+monthly;
+  result.push({month,value:principal,dividend:principal*y/12});
+ }
+ return result;
+}
+function renderGoals(annual,points,missing){
+ const root=$('goalProgress');root.replaceChildren();
+ $('currentDividend').textContent=money(annual/12);
+ const now=new Date(),year=now.getFullYear();
+ const targets=[...new Set([1000000,3000000,5000000,...(state.goal>0?[state.goal]:[])])].sort((a,b)=>a-b);
+ function when(target,real){
+  if(missing)return '시세 확인 필요';
+  const hit=points.find(p=>p.dividend/(real?Math.pow(1.025,p.month/12):1)>=target);
+  if(!hit)return '40년 내 미도달';
+  if(hit.month===0)return '달성 완료';
+  return (year+Math.floor((now.getMonth()+hit.month)/12))+'년';
+ }
+ for(const target of targets){
+  const card=node('div','');card.className='goal-item';
+  const head=node('div','');head.className='goal-head';
+  const ratio=annual/12/target*100;
+  head.append(node('strong','월 '+money(target)),node('span',ratio.toLocaleString('ko-KR',{minimumFractionDigits:1,maximumFractionDigits:2})+'%'));
+  const bar=document.createElement('progress');bar.max=100;bar.value=Math.max(0,Math.min(100,ratio));bar.setAttribute('aria-label','월 '+money(target)+' 목표 진행률');
+  const detail=node('p','예상 도달 '+when(target,false)+' · 현재가치 기준 '+when(target,true));detail.className='goal-detail';
+  card.append(head,bar,detail);root.append(card);
+ }
+}
 function render(){renderEstimated();renderAutoBuys();renderCalendar();let value=0,annual=0,missing=0,received=0,unallocated=0;const months=Array(12).fill(0),actual=Array(12).fill(0);$('holdings').replaceChildren();state.holdings.forEach((h,i)=>{const m=market.tickers[h.symbol],rate=m?.currency==='KRW'?1:m?.currency==='USD'?fx():null;const known=m&&rate&&Number.isFinite(m.price)&&Number.isFinite(m.dps);const v=known?h.qty*m.price*rate:NaN,a=known?h.qty*m.dps*rate*(1-state.tax/100):NaN;if(known){value+=v;annual+=a;unallocated+=allocateMonthly(months,h.symbol,a);}else missing++;row($('holdings'),[h.symbol,h.account,num(h.qty),num(h.cost)+' '+(h.costCurrency==='KRW'?'KRW':h.costCurrency==='USD'?'USD':m?.currency||''),(m?num(m.price)+' '+m.currency:'—'),money(v),money(known?v-costKRW(h,m,rate):NaN),money(a)],()=>{state.holdings.splice(i,1);save();});});
 let cash=0;$('cash').replaceChildren();state.cash.forEach((c,i)=>{cash+=c.amount;record($('cash'),c.name+' · '+money(c.amount)+' · 연 '+num(c.rate)+'%',()=>{state.cash.splice(i,1);save();});});
 $('dividends').replaceChildren();state.dividends.forEach((d,i)=>{const v=d.amount*(d.currency==='USD'?d.fx:1);received+=v;if(d.date.slice(0,4)===String(new Date().getFullYear())){const month=Number(d.date.slice(5,7))-1;if(month>=0&&month<12)actual[month]+=v;}record($('dividends'),d.date+' · '+d.symbol+' · '+money(v),()=>{state.dividends.splice(i,1);save();});});
 const kpis=$('kpis');kpis.replaceChildren();for(const [k,v] of [['총 자산',value+cash],['주식 평가액',value],['연 예상 배당 (세후)',annual],['월 평균 배당',annual/12],['누적 수령 배당',received]]){const a=node('article','');a.append(node('span',k),node('strong',money(v)));kpis.append(a);} $('goalText').textContent='목표 달성률 '+(state.goal?num(annual/12/state.goal*100)+'%':'미설정')+(missing?' · 시세/환율 누락 '+missing+'종목 (합계 제외)':'');$('monthNote').textContent='통상 지급월 기준 예상치 · 최근 12개월 주당 분배금 합계를 지급 횟수로 나눔'+(unallocated?' · 지급월 미확인 금액 '+money(unallocated)+' 제외':'')+' · 실제 입금월 및 금액은 달라질 수 있음';bars('months',months);bars('actual',actual);
-$('projection').replaceChildren();let principal=value,baseYield=value?annual/value:0;for(let year=1;year<=40;year++){const y=baseYield*Math.pow((1+state.divGrowth/100)/(1+state.priceGrowth/100),year-1);for(let m=0;m<12;m++)principal=principal*Math.pow(1+state.priceGrowth/100,1/12)+principal*y/12+state.contrib+monthlyPlan();if([1,3,5,10,20,30,40].includes(year))row($('projection'),[year+'년',money(principal),money(principal*y/12)]);}}
+$('projection').replaceChildren();const points=forecast(value,annual,state.contrib+monthlyPlan(),state.priceGrowth,state.divGrowth);renderGoals(annual,points,missing);for(const year of [1,3,5,10,20,30,40]){const p=points[year*12];row($('projection'),[year+'년',money(p.value),money(p.dividend)]);}}
 fields.forEach(k=>$(k).addEventListener('change',()=>{const n=Number($(k).value),min=k.endsWith('Growth')?-90:0,max=k==='tax'||k.endsWith('Growth')?100:1e15;if(finite(n,min,max)){state[k]=n;save();}else $(k).value=state[k];}));
 function form(id,fn){$(id).addEventListener('submit',e=>{e.preventDefault();try{fn(Object.fromEntries(new FormData(e.target)));save();e.target.reset();if(id==='autoForm')e.target.elements.startDate.value=dateNY();}catch{alert('입력값을 확인하세요.');}});}
 form('holdingForm',d=>{const h={symbol:d.symbol.trim().toUpperCase(),account:d.account,qty:Number(d.qty),cost:Number(d.cost),costCurrency:d.costCurrency};if(!symbol(h.symbol)||!finite(h.qty,0.000001)||!finite(h.cost))throw Error();state.holdings=state.holdings.filter(x=>x.symbol!==h.symbol||x.account!==h.account);state.holdings.push(h);});
