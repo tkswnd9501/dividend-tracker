@@ -35,7 +35,14 @@ async function tick(now, env) {
     const g=await fetch("https://discord.com/api/v10/guilds/"+encodeURIComponent(info.guild_id),{headers});if(!g.ok)throw new Error("Guild verification HTTP "+g.status);
     const owner=(await g.json()).owner_id;if(!/^\d{17,20}$/.test(owner||""))return;
     const pending=msgs.filter(x=>!x.author?.bot&&x.author?.id===owner&&x.attachments?.some(a=>a.content_type?.startsWith("image/"))&&!(x.reactions||[]).some(y=>y.me&&["✅","❓"].includes(y.emoji?.name)));
-    if(pending.length && m%5===0) await dispatch(env,"discord-ocr.yml");
+    if(pending.length) {
+      // Avoid dispatching repeatedly while an OCR job is queued or running.
+      const headersGH={Authorization:"Bearer "+env.GITHUB_TOKEN,Accept:"application/vnd.github+json","User-Agent":"dividend-scheduler","X-GitHub-Api-Version":"2022-11-28"};
+      const runs=await fetch("https://api.github.com/repos/"+env.GITHUB_REPO+"/actions/workflows/discord-ocr.yml/runs?branch=main&per_page=5",{headers:headersGH});
+      if(!runs.ok)throw new Error("OCR status HTTP "+runs.status);
+      const active=(await runs.json()).workflow_runs.some(x=>x.status!=="completed");
+      if(!active)await dispatch(env,"discord-ocr.yml");
+    }
   } catch(e) { console.error("Discord:",e.message); }
 }
 
