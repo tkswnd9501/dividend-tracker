@@ -31,12 +31,55 @@ def parse_toss(text):
         return dict(date=date.isoformat(),symbol=next(iter(symbols)),amount=float(net),currency="USD")
     except (ValueError,ArithmeticError):return None
 
+def recognize_receipt_regions(im,path):
+    # Toss receipt layout: locate header and five rows separately.
+    # Coordinates are relative to the full portrait screenshot.
+    def scan(box,lang,mode):
+        w,h=im.size
+        crop=im.crop(tuple(int(v*s) for v,s in zip(box,(w,h,w,h))))
+        scale=max(2, min(4, 1400/max(1,crop.width)))
+        crop=ImageOps.autocontrast(crop.resize((int(crop.width*scale),int(crop.height*scale))))
+        crop=ImageOps.expand(crop,border=20,fill=255)
+        f=path.with_name("region.png")
+        crop.save(f)
+        out=subprocess.run(["tesseract",str(f),"stdout","-l",lang,"--psm",str(mode)],capture_output=True,timeout=20,check=True)
+        return unicodedata.normalize("NFKC",out.stdout.decode("utf-8",errors="replace")).strip()
+    header=scan((.04,.18,.45,.29),"eng",6)
+    symbols=set(re.findall(r"\b("+TICKERS+r")\b",header.upper()))
+    kind=scan((.50,.33,.99,.37),"kor",7)
+    date_text=scan((.45,.385,.99,.43),"kor+eng",7)
+    dates=set(re.findall(r"(20\d{2})\s*년\s*(\d{1,2})\s*월\s*(\d{1,2})\s*일",date_text))
+    print("Region checks: ticker="+str(len(symbols)==1)+" kind="+str("외화배당금입금" in re.sub(r"\s+","",kind))+" date="+str(len(dates)==1))
+    if len(symbols)!=1 or len(dates)!=1 or "외화배당금입금" not in re.sub(r"\s+","",kind):return None
+    def amount(text):
+        vals=re.findall(r"\$\s*(\d+(?:\.\d{1,2})?)(?![\d.])",text)
+        return Decimal(vals[0]) if len(vals)==1 else None
+    net=amount(header)
+    vals=[]
+    for y1,y2,label in [(.442,.482,"총금액세전"),(.498,.538,"외국납부세금"),(.554,.594,"수수료")]:
+        left=scan((.035,y1,.48,y2),"kor",7)
+        normalized=re.sub(r"[\s()（）]","",left)
+        right=scan((.68,y1,.99,y2),"eng",7)
+        val=amount(right)
+        print("Region field:",label,"label_ok:",label in normalized,"amount_ok:",val is not None)
+        if label not in normalized or val is None:return None
+        vals.append(val)
+    gross,tax,fee=vals
+    if net is None or net<=0 or gross-tax-fee!=net:return None
+    try:date=datetime.date(*map(int,next(iter(dates))))
+    except ValueError:return None
+    if date>datetime.date.today():return None
+    return dict(date=date.isoformat(),symbol=next(iter(symbols)),amount=float(net),currency="USD")
+
 def recognize(path):
     # Sparse mobile receipts need different segmentation from dense paragraphs.
     # Crop status/navigation bars, upscale small labels and retain row alignment.
     with Image.open(path) as im:
         if im.width*im.height>20_000_000: return None
         im=ImageOps.exif_transpose(im).convert("L")
+        if im.height/im.width>1.7:
+            regional=recognize_receipt_regions(im,path)
+            if regional:return regional
         w,h=im.size
         cropped=im.crop((0,int(h*.07),w,int(h*.82)))
         scale=min(3,max(1,1800/cropped.width))
