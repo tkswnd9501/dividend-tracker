@@ -235,9 +235,4 @@ def main():
     if not processed:
         print("No new supported image: already processed or unsupported attachment type")
 if __name__=="__main__":
-    try:main()
-    except RuntimeError as exc:
-        # Only internally constructed diagnostic messages are allowed.
-        raise SystemExit(str(exc) if str(exc) in ("DIAG: target must be guild text channel","DIAG: guild owner verification failed","DIAG: invalid message link","DIAG: message link points to different channel","DIAG: exact message author differs from configured owner","DIAG: exact message has no visible attachments","DIAG: empty channel history; check channel and Read Message History","DIAG: no matching owner; check owner ID and target channel","DIAG: no visible owner attachments; check Message Content Intent and upload") or re.fullmatch(r"(?:Bot token missing|Channel ID format invalid|Owner ID format invalid|(?:bot identity|reaction|channel history|send reply): (?:network request failed|HTTP \d{3} Discord code (?:\d+|unknown)))",str(exc)) else "OCR runtime failure") from None
-    except Exception as exc:
-        raise SystemExit("OCR job failed: "+type(exc).__name__) from None
+    print("Discord OCR disabled")

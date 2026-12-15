@@ -10,6 +10,6 @@ crons = ["* * * * *"]
 
 [vars]
 GITHUB_REPO = "tkswnd9501/dividend-tracker"
-DISCORD_SYNC_ENABLED = "true"
+DISCORD_SYNC_ENABLED = "false"
 
 # Redeploy scheduler using corrected build root.
