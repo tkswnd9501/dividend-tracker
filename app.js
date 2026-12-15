@@ -1,9 +1,9 @@
 const $=id=>document.getElementById(id), KEY='dividend-tracker-local-v1';
-const defaults=()=>({holdings:[],cash:[],dividends:[],autoBuys:[],snapshotDate:'2026-12-15',fx:0,tax:15,goal:1000000,contrib:0,priceGrowth:5,divGrowth:3});
+const defaults=()=>({holdings:[],cash:[],inflation:2.7,baseRate:3.25,dividends:[],autoBuys:[],snapshotDate:'2026-12-15',fx:0,tax:15,goal:1000000,contrib:0,priceGrowth:5,divGrowth:3});
 const finite=(x,min=0,max=1e15)=>typeof x==='number'&&Number.isFinite(x)&&x>=min&&x<=max;
 const text=(x,n=80)=>typeof x==='string'&&x.length>0&&x.length<=n;
 const symbol=x=>text(x,20)&&/^[A-Z0-9.^=-]+$/.test(x);
-function validate(s){if(!s||!['holdings','cash','dividends'].every(k=>Array.isArray(s[k])&&s[k].length<=10000))throw Error('잘못된 백업');for(const k of ['fx','goal','contrib'])if(!finite(s[k]))throw Error();if(!finite(s.tax,0,100)||!finite(s.priceGrowth,-90,100)||!finite(s.divGrowth,-90,100))throw Error();for(const h of s.holdings)if(!symbol(h.symbol)||!['일반','ISA','연금'].includes(h.account)||!finite(h.qty,0.000001)||!finite(h.cost))throw Error();for(const c of s.cash)if(!text(c.name)||!finite(c.amount)||!finite(c.rate,0,100))throw Error();for(const d of s.dividends)if(!symbol(d.symbol)||!/^\d{4}-\d{2}-\d{2}$/.test(d.date)||!finite(d.amount)||!['USD','KRW'].includes(d.currency)||!finite(d.fx,d.currency==='USD'?0.000001:0))throw Error();if(s.holdings.some(h=>h.costCurrency!==undefined&&!['KRW','USD','LOCAL'].includes(h.costCurrency)))throw Error();if(!isoDate(s.snapshotDate))s.snapshotDate='2026-12-15';if(s.autoBuys===undefined)s.autoBuys=[];if(!Array.isArray(s.autoBuys)||s.autoBuys.length>100||s.autoBuys.some(a=>!symbol(a.symbol)||!finite(a.amount)||!['weekday','weekly','monthly'].includes(a.period)||(a.startDate!==undefined&&!isoDate(a.startDate))))throw Error();for(const a of s.autoBuys)if(!a.startDate)a.startDate=dateNY();return s;}
+function validate(s){if(!s||!['holdings','cash','dividends'].every(k=>Array.isArray(s[k])&&s[k].length<=10000))throw Error('잘못된 백업');for(const k of ['fx','goal','contrib'])if(!finite(s[k]))throw Error();if(!finite(s.tax,0,100)||!finite(s.priceGrowth,-90,100)||!finite(s.divGrowth,-90,100))throw Error();for(const h of s.holdings)if(!symbol(h.symbol)||!['일반','ISA','연금'].includes(h.account)||!finite(h.qty,0.000001)||!finite(h.cost))throw Error();for(const c of s.cash)if(!text(c.name)||!finite(c.amount)||!finite(c.rate,0,100))throw Error();for(const c of s.cash){c.type=c.type||'예금';c.monthly=c.monthly??0;c.start=c.start||'';c.end=c.end||'';c.exempt=c.exempt===true;if(!['예금','적금','현금'].includes(c.type)||!finite(c.monthly)||!(c.start===''||isoDate(c.start))||!(c.end===''||isoDate(c.end))||(c.start&&c.end&&c.start>c.end))throw Error();}for(const k of ['inflation','baseRate']){if(s[k]===undefined)s[k]=k==='inflation'?2.7:3.25;if(!finite(s[k],0,100))throw Error();}for(const d of s.dividends)if(!symbol(d.symbol)||!/^\d{4}-\d{2}-\d{2}$/.test(d.date)||!finite(d.amount)||!['USD','KRW'].includes(d.currency)||!finite(d.fx,d.currency==='USD'?0.000001:0))throw Error();if(s.holdings.some(h=>h.costCurrency!==undefined&&!['KRW','USD','LOCAL'].includes(h.costCurrency)))throw Error();if(!isoDate(s.snapshotDate))s.snapshotDate='2026-12-15';if(s.autoBuys===undefined)s.autoBuys=[];if(!Array.isArray(s.autoBuys)||s.autoBuys.length>100||s.autoBuys.some(a=>!symbol(a.symbol)||!finite(a.amount)||!['weekday','weekly','monthly'].includes(a.period)||(a.startDate!==undefined&&!isoDate(a.startDate))))throw Error();for(const a of s.autoBuys)if(!a.startDate)a.startDate=dateNY();return s;}
 function dateNY(){const parts=Object.fromEntries(new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date()).map(x=>[x.type,x.value]));return parts.year+'-'+parts.month+'-'+parts.day;}
 function isoDate(x){return typeof x==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(x)&&Number.isFinite(Date.parse(x))&&new Date(x).toISOString().slice(0,10)===x;}
 let calendarOverrides={};
@@ -16,7 +16,7 @@ function removeButton(fn){const b=node('button','삭제');b.type='button';b.oncl
 function row(body,values,fn){const tr=document.createElement('tr');values.forEach(v=>tr.append(node('td',v)));if(fn){const td=document.createElement('td');td.append(removeButton(fn));tr.append(td);}body.append(tr);}
 function record(body,value,fn){const div=node('div','');div.className='record';div.append(node('span',value),removeButton(fn));body.append(div);}
 function bars(id,vals){const root=$(id);root.replaceChildren();const max=Math.max(1,...vals);vals.forEach((v,i)=>{const div=node('div','');div.className='bar';const meter=document.createElement('meter');meter.max=max;meter.value=v;div.append(node('span',(i+1)+'월'),meter,node('span',money(v)));root.append(div);});}
-const fields=['fx','tax','goal','contrib','priceGrowth','divGrowth'];function syncFields(){fields.forEach(k=>$(k).value=state[k]);$('snapshotDate').value=state.snapshotDate;}
+const fields=['inflation','baseRate','fx','tax','goal','contrib','priceGrowth','divGrowth'];function syncFields(){fields.forEach(k=>$(k).value=state[k]);$('snapshotDate').value=state.snapshotDate;}
 function estimatePlan(a,m,fxDaily,today){
  const rows=[];if(!isoDate(a.startDate)||!m||!m.daily_prices)return rows;
  const dates=Object.keys(m.daily_prices).filter(d=>isoDate(d)&&d>=a.startDate&&d<today).sort();
@@ -104,6 +104,51 @@ function renderGoals(annual,points,missing){
 function additionalAfterSnapshot(a,m,fxDaily,today,snapshotDate){
  return estimatePlan(a,m,fxDaily,today).filter(r=>r.date>=snapshotDate);
 }
+function assetMetrics(stock,dividend,cash,divGrowth,inflation,baseRate){
+ const balance=cash.reduce((s,c)=>s+c.amount,0);
+ const interest=cash.reduce((s,c)=>s+c.amount*c.rate/100*(c.exempt?1:.846),0);
+ const total=stock+balance;
+ const cashflow=dividend+interest, expected=cashflow+stock*divGrowth/100;
+ return {total,balance,interest,cashflow,expected,expectedRate:total?expected/total*100:NaN,cashflowRate:total?cashflow/total*100:NaN,cashRate:balance?interest/balance*100:NaN,benchmark:baseRate+2,inflation};
+}
+function renderAssets(stock,dividend,missing){
+ const m=assetMetrics(stock,dividend,state.cash,state.divGrowth,state.inflation,state.baseRate);
+ const root=$('assetMetrics');root.replaceChildren();
+ const pct=v=>Number.isFinite(v)?v.toFixed(2)+'%':'—';
+ const pp=v=>Number.isFinite(v)?(v>=0?'+':'')+v.toFixed(2)+'%p':'—';
+ const ratio=v=>m.total?pct(v/m.total*100):'—';
+ $('assetMix').textContent='주식 '+money(stock)+' ('+ratio(stock)+') · 현금성 자산 '+money(m.balance)+' ('+ratio(m.balance)+') · 총 자산 '+money(m.total);
+ const cards=[
+ ['총 자산 기대 수익률',m.expectedRate,m.benchmark,'기준금리 + 2%p', '연간 예상 증가액 '+money(m.expected)+' · 기준 수익률에 필요한 금액 '+money(m.total*m.benchmark/100)],
+ ['총 자산 현금흐름 수익률',m.cashflowRate,m.inflation,'물가상승률','연 예상 세후 배당·이자 '+money(m.cashflow)],
+ ['배당 성장률 가정',stock?state.divGrowth:NaN,m.inflation,'물가상승률','예측 설정의 연 배당 성장률을 사용합니다.']
+ ];
+ for(const [title,v,benchmark,label,detail] of cards){
+  const card=node('article','');card.className='asset-card '+(!Number.isFinite(v)?'neutral':v>=benchmark?'positive':'negative');
+  const check=node('p',Number.isFinite(v)?(v>=benchmark?'✓ ':'✕ ')+label+' '+pct(benchmark)+' 대비 '+pp(v-benchmark):'계산할 자산 없음');check.className='asset-check';
+  card.append(node('small',title),node('strong',pct(v)),check,node('p',detail));root.append(card);
+ }
+ $('cashYield').textContent='현금성 자산 '+money(m.balance)+' · 세후 이자율 '+pct(m.cashRate)+' · 물가 대비 '+pp(m.cashRate-m.inflation)+(missing?' · 일부 시세 미수집':'');
+ const body=$('cash');body.replaceChildren();
+ state.cash.forEach((c,i)=>{
+  const net=c.rate*(c.exempt?1:.846);
+  const tr=document.createElement('tr');
+  const del=document.createElement('td');del.append(removeButton(()=>{state.cash.splice(i,1);save();}));tr.append(del);
+  function cell(key,type,options){
+   const td=document.createElement('td'),el=document.createElement(options?'select':'input');
+   if(options){for(const o of options){const opt=node('option',o);opt.value=o;el.append(opt);}}
+   else{el.type=type;if(type==='number'){el.min=0;el.step='any';}}
+   if(type==='checkbox')el.checked=c[key];else el.value=c[key]??'';
+   el.setAttribute('aria-label',key);
+   el.onchange=()=>{const v=type==='checkbox'?el.checked:type==='number'?Number(el.value):el.value;const next={...c,[key]:v};
+    try{validate({...state,cash:[next]});state.cash[i]=next;save();}catch{alert('입력값을 확인하세요.');render();}};
+   td.append(el);tr.append(td);
+  }
+  cell('type','text',['예금','적금','현금']);cell('name','text');cell('amount','number');cell('rate','number');cell('monthly','number');cell('start','date');cell('end','date');cell('exempt','checkbox');
+  tr.append(node('td',pct(net)),node('td',pp(net-state.inflation)));body.append(tr);
+ });
+ $('cashTotal').textContent='합계 '+money(m.balance)+' · 적금 월 납입 '+money(state.cash.filter(c=>c.type==='적금').reduce((s,c)=>s+c.monthly,0));
+}
 function render(){renderEstimated();renderAutoBuys();renderCalendar();let value=0,annual=0,missing=0,received=0,unallocated=0;const months=Array(12).fill(0),actual=Array(12).fill(0);$('holdings').replaceChildren();state.holdings.forEach((h,i)=>{const m=market.tickers[h.symbol],rate=m?.currency==='KRW'?1:m?.currency==='USD'?fx():null;const known=m&&rate&&Number.isFinite(m.price)&&Number.isFinite(m.dps);const v=known?h.qty*m.price*rate:NaN,a=known?h.qty*m.dps*rate*(1-state.tax/100):NaN;if(known){value+=v;annual+=a;unallocated+=allocateMonthly(months,h.symbol,a);}else missing++;row($('holdings'),[h.symbol,h.account,num(h.qty),num(h.cost)+' '+(h.costCurrency==='KRW'?'KRW':h.costCurrency==='USD'?'USD':m?.currency||''),(m?num(m.price)+' '+m.currency:'—'),money(v),money(known?v-costKRW(h,m,rate):NaN),money(a)],()=>{state.holdings.splice(i,1);save();});});
 const actualAnnual=annual;let estimatedValue=0,estimatedAnnual=0,estimatedMissing=0;
 for(const plan of state.autoBuys){
@@ -117,7 +162,7 @@ for(const plan of state.autoBuys){
 }
 value+=estimatedValue;annual+=estimatedAnnual;
 $('estimateBasis').textContent='실제 등록 보유분 월 '+money(actualAnnual/12)+' + 기준일 이후 예상 매수분 월 '+money(estimatedAnnual/12)+' · '+state.snapshotDate+' 미국 거래일부터 추가 추정'+(estimatedMissing?' · '+estimatedMissing+'종목 시세 미수집':'');
-let cash=0;$('cash').replaceChildren();state.cash.forEach((c,i)=>{cash+=c.amount;record($('cash'),c.name+' · '+money(c.amount)+' · 연 '+num(c.rate)+'%',()=>{state.cash.splice(i,1);save();});});
+let cash=state.cash.reduce((s,c)=>s+c.amount,0);renderAssets(value,annual,missing+estimatedMissing);
 $('dividends').replaceChildren();state.dividends.forEach((d,i)=>{const v=d.amount*(d.currency==='USD'?d.fx:1);received+=v;if(d.date.slice(0,4)===String(new Date().getFullYear())){const month=Number(d.date.slice(5,7))-1;if(month>=0&&month<12)actual[month]+=v;}record($('dividends'),d.date+' · '+d.symbol+' · '+money(v),()=>{state.dividends.splice(i,1);save();});});
 const kpis=$('kpis');kpis.replaceChildren();for(const [k,v] of [['추정 총 자산',value+cash],['추정 주식 평가액',value],['연 예상 배당 (세후)',annual],['월 평균 배당',annual/12],['누적 수령 배당',received]]){const a=node('article','');a.append(node('span',k),node('strong',money(v)));kpis.append(a);} $('goalText').textContent='목표 달성률 '+(state.goal?num(annual/12/state.goal*100)+'%':'미설정')+(missing?' · 시세/환율 누락 '+missing+'종목 (합계 제외)':'');$('monthNote').textContent='통상 지급월 기준 예상치 · 최근 12개월 주당 분배금 합계를 지급 횟수로 나눔'+(unallocated?' · 지급월 미확인 금액 '+money(unallocated)+' 제외':'')+' · 실제 입금월 및 금액은 달라질 수 있음';bars('months',months);bars('actual',actual);
 $('projection').replaceChildren();const points=forecast(value,annual,state.contrib+monthlyPlan(),state.priceGrowth,state.divGrowth);renderGoals(annual,points,missing);for(const year of [1,3,5,10,20,30,40]){const p=points[year*12];row($('projection'),[year+'년',money(p.value),money(p.dividend)]);}}
@@ -126,7 +171,8 @@ fields.forEach(k=>$(k).addEventListener('change',()=>{const n=Number($(k).value)
 function form(id,fn){$(id).addEventListener('submit',e=>{e.preventDefault();try{fn(Object.fromEntries(new FormData(e.target)));save();e.target.reset();if(id==='autoForm')e.target.elements.startDate.value=dateNY();}catch{alert('입력값을 확인하세요.');}});}
 form('holdingForm',d=>{const h={symbol:d.symbol.trim().toUpperCase(),account:d.account,qty:Number(d.qty),cost:Number(d.cost),costCurrency:d.costCurrency};if(!symbol(h.symbol)||!finite(h.qty,0.000001)||!finite(h.cost))throw Error();state.holdings=state.holdings.filter(x=>x.symbol!==h.symbol||x.account!==h.account);state.holdings.push(h);});
 form('autoForm',d=>{const a={symbol:d.symbol,amount:Number(d.amount),period:d.period,startDate:d.startDate};if(!isoDate(a.startDate)||!symbol(a.symbol)||!finite(a.amount)||!['weekday','weekly','monthly'].includes(a.period))throw Error();state.autoBuys=state.autoBuys.filter(x=>x.symbol!==a.symbol);state.autoBuys.push(a);});
-form('cashForm',d=>{const c={name:d.name.trim(),amount:Number(d.amount),rate:Number(d.rate)};if(!text(c.name)||!finite(c.amount)||!finite(c.rate,0,100))throw Error();state.cash.push(c);});
+$('addDeposit').onclick=()=>{state.cash.push({type:'예금',name:'새 예금',amount:0,rate:0,monthly:0,start:'',end:'',exempt:false});save();};
+$('addSavings').onclick=()=>{state.cash.push({type:'적금',name:'새 적금',amount:0,rate:0,monthly:0,start:'',end:'',exempt:false});save();};
 form('divForm',d=>{const v={date:d.date,symbol:d.symbol.trim().toUpperCase(),amount:Number(d.amount),currency:d.currency,fx:d.currency==='USD'?Number(d.fx):1};if(!symbol(v.symbol)||!finite(v.amount)||!finite(v.fx,0.000001))throw Error();state.dividends.push(v);});
 $('export').onclick=()=>{const url=URL.createObjectURL(new Blob([JSON.stringify(state,null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download='dividend-backup.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};
 $('import').onchange=async e=>{try{const f=e.target.files[0];if(!f||f.size>5000000)throw Error();const next=validate(JSON.parse(await f.text()));if(confirm('현재 기록을 백업 내용으로 교체할까요?')){state=next;syncFields();save();}}catch{alert('올바른 백업 JSON 파일이 아닙니다.');}e.target.value='';};
