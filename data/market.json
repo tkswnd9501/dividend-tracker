@@ -12,23 +12,13 @@
       "next_ex": null,
       "next_pay": null
     },
-    "SCHD": {
-      "price": 33.630001068115234,
+    "QQQM": {
+      "price": 260.2200012207031,
       "currency": "USD",
-      "dps": 1.057,
+      "dps": 1.316,
       "updated": "2026-12-15T05:05:04.023939+00:00",
-      "last_ex": "2026-12-09",
-      "last_amount": 0.28,
-      "next_ex": null,
-      "next_pay": null
-    },
-    "DIVO": {
-      "price": 43.79999923706055,
-      "currency": "USD",
-      "dps": 2.993,
-      "updated": "2026-12-15T05:05:04.023939+00:00",
-      "last_ex": "2026-11-27",
-      "last_amount": 0.181,
+      "last_ex": "2026-09-21",
+      "last_amount": 0.313,
       "next_ex": null,
       "next_pay": null
     },
@@ -42,65 +32,25 @@
       "next_ex": null,
       "next_pay": null
     },
-    "QQQ": {
-      "price": 631.7999877929688,
+    "DIVO": {
+      "price": 43.79999923706055,
       "currency": "USD",
-      "dps": 3.091,
+      "dps": 2.993,
       "updated": "2026-12-15T05:05:04.023939+00:00",
-      "last_ex": "2026-09-21",
-      "last_amount": 0.751,
+      "last_ex": "2026-11-27",
+      "last_amount": 0.181,
       "next_ex": null,
       "next_pay": null
     },
-    "QQQM": {
-      "price": 260.2200012207031,
+    "SCHD": {
+      "price": 33.630001068115234,
       "currency": "USD",
-      "dps": 1.316,
+      "dps": 1.057,
       "updated": "2026-12-15T05:05:04.023939+00:00",
-      "last_ex": "2026-09-21",
-      "last_amount": 0.313,
+      "last_ex": "2026-12-09",
+      "last_amount": 0.28,
       "next_ex": null,
       "next_pay": null
-    },
-    "VTI": {
-      "price": 344.54998779296875,
-      "currency": "USD",
-      "dps": 3.949,
-      "updated": "2026-12-15T05:05:04.023939+00:00",
-      "last_ex": "2026-09-28",
-      "last_amount": 0.956,
-      "next_ex": null,
-      "next_pay": null
-    },
-    "SPY": {
-      "price": 697.4299926757812,
-      "currency": "USD",
-      "dps": 7.583,
-      "updated": "2026-12-15T05:05:04.023939+00:00",
-      "last_ex": "2026-09-18",
-      "last_amount": 1.889,
-      "next_ex": null,
-      "next_pay": null
-    },
-    "AAPL": {
-      "price": 332.6700134277344,
-      "currency": "USD",
-      "dps": 1.07,
-      "updated": "2026-12-15T05:05:04.023939+00:00",
-      "last_ex": "2026-11-12",
-      "last_amount": 0.27,
-      "next_ex": "2026-11-12",
-      "next_pay": "2026-11-16"
-    },
-    "MSFT": {
-      "price": 428.19000244140625,
-      "currency": "USD",
-      "dps": 3.71,
-      "updated": "2026-12-15T05:05:04.023939+00:00",
-      "last_ex": "2026-11-19",
-      "last_amount": 0.98,
-      "next_ex": "2027-02-18",
-      "next_pay": "2027-03-11"
     }
   }
 }
