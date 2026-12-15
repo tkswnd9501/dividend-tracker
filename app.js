@@ -149,7 +149,28 @@ function renderAssets(stock,dividend,missing){
  });
  $('cashTotal').textContent='합계 '+money(m.balance)+' · 적금 월 납입 '+money(state.cash.filter(c=>c.type==='적금').reduce((s,c)=>s+c.monthly,0));
 }
-function render(){renderEstimated();renderAutoBuys();renderCalendar();let value=0,annual=0,missing=0,received=0,unallocated=0;const months=Array(12).fill(0),actual=Array(12).fill(0);$('holdings').replaceChildren();state.holdings.forEach((h,i)=>{const m=market.tickers[h.symbol],rate=m?.currency==='KRW'?1:m?.currency==='USD'?fx():null;const known=m&&rate&&Number.isFinite(m.price)&&Number.isFinite(m.dps);const v=known?h.qty*m.price*rate:NaN,a=known?h.qty*m.dps*rate*(1-state.tax/100):NaN;if(known){value+=v;annual+=a;unallocated+=allocateMonthly(months,h.symbol,a);}else missing++;row($('holdings'),[h.symbol,h.account,num(h.qty),num(h.cost)+' '+(h.costCurrency==='KRW'?'KRW':h.costCurrency==='USD'?'USD':m?.currency||''),(m?num(m.price)+' '+m.currency:'—'),money(v),money(known?v-costKRW(h,m,rate):NaN),money(a)],()=>{state.holdings.splice(i,1);save();});});
+const FUND_NAMES={VOO:'Vanguard S&P 500 ETF',QQQM:'Invesco NASDAQ 100 ETF',SPYI:'NEOS S&P 500 High Income ETF',DIVO:'Amplify CWP Enhanced Dividend Income ETF',SCHD:'Schwab U.S. Dividend Equity ETF'};
+function holdingMetrics(h,m,rate,cost,tax){
+ const valid=Number.isFinite(m?.price)&&m.price>0&&Number.isFinite(rate)&&rate>0;
+ const value=valid?h.qty*m.price*rate:NaN;
+ const gross=Number.isFinite(m?.dps)&&valid?h.qty*m.dps*rate:NaN;
+ const dates=Object.keys(m?.daily_prices||{}).sort();
+ const previous=dates.length>=2?m.daily_prices[dates[dates.length-2]]:NaN;
+ const latest=dates.length?m.daily_prices[dates[dates.length-1]]:NaN;
+ return {value,profit:value-cost,returnPct:cost>0?(value/cost-1)*100:NaN,dayPct:previous>0&&Number.isFinite(latest)?(latest/previous-1)*100:NaN,yoc:cost>0?gross/cost*100:NaN,yieldPct:valid&&Number.isFinite(m.dps)?m.dps/m.price*100:NaN,net:gross*(1-tax/100)};
+}
+function renderHolding(h,i,m,rate){
+ const x=holdingMetrics(h,m,rate,costKRW(h,m,rate),state.tax);
+ const pct=(v,signed=false)=>Number.isFinite(v)?(signed&&v>0?'+':'')+v.toFixed(2)+'%':'—';
+ const quote=(v,c)=>Number.isFinite(v)?(c==='USD'?String.fromCharCode(36)+v.toFixed(2):c==='KRW'?money(v):num(v)):'—';
+ const currency=h.costCurrency==='LOCAL'||!h.costCurrency?m?.currency:h.costCurrency;
+ const tr=document.createElement('tr'),name=document.createElement('td');
+ name.append(node('strong',h.symbol));const sub=node('small',FUND_NAMES[h.symbol]||'');sub.className='fund-name';name.append(sub);tr.append(name);
+ function cell(v,sign){const td=node('td',v);if(Number.isFinite(sign)&&sign!==0)td.className=sign>0?'gain':'loss';tr.append(td);}
+ cell(h.account);cell(num(h.qty));cell(quote(h.cost,currency));cell(quote(m?.price,m?.currency));cell(pct(x.dayPct,true),x.dayPct);cell(money(x.value));cell((x.profit>0?'+':'')+money(x.profit),x.profit);cell(pct(x.returnPct,true),x.returnPct);cell(pct(x.yoc));cell(quote(m?.dps,m?.currency));cell(pct(x.yieldPct));cell(money(x.net));
+ const action=document.createElement('td');action.append(removeButton(()=>{state.holdings.splice(i,1);save();}));tr.append(action);$('holdings').append(tr);
+}
+function render(){renderEstimated();renderAutoBuys();renderCalendar();let value=0,annual=0,missing=0,received=0,unallocated=0;const months=Array(12).fill(0),actual=Array(12).fill(0);$('holdings').replaceChildren();state.holdings.forEach((h,i)=>{const m=market.tickers[h.symbol],rate=m?.currency==='KRW'?1:m?.currency==='USD'?fx():null;const known=m&&rate&&Number.isFinite(m.price)&&Number.isFinite(m.dps);const v=known?h.qty*m.price*rate:NaN,a=known?h.qty*m.dps*rate*(1-state.tax/100):NaN;if(known){value+=v;annual+=a;unallocated+=allocateMonthly(months,h.symbol,a);}else missing++;renderHolding(h,i,m,rate);});
 const actualAnnual=annual;let estimatedValue=0,estimatedAnnual=0,estimatedMissing=0;
 for(const plan of state.autoBuys){
  const m=market.tickers[plan.symbol],rate=m?.currency==='USD'?fx():m?.currency==='KRW'?1:null;
