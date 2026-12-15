@@ -22,21 +22,16 @@ async function tick(now, env) {
   if(h===0 && m===10) {
     try { await notifyCalendar(now,env); } catch(e) { console.error("Calendar:",e.message); }
   }
-  // Owner-only attachment acknowledgement; no image download, OCR or public data writes.
-  if(!env.DISCORD_BOT_TOKEN || !env.DISCORD_CHANNEL_ID || !env.DISCORD_OWNER_ID) return;
+  // OCR is opt-in; no images or financial details in workflow dispatch.
+  if(env.DISCORD_SYNC_ENABLED !== "true" || !env.DISCORD_BOT_TOKEN || !env.DISCORD_CHANNEL_ID || !env.DISCORD_OWNER_ID) return;
   try {
     const url="https://discord.com/api/v10/channels/"+encodeURIComponent(env.DISCORD_CHANNEL_ID)+"/messages";
     const headers={Authorization:"Bot "+env.DISCORD_BOT_TOKEN,"User-Agent":"DiscordBot (https://github.com/tkswnd9501/dividend-tracker, 1.0)","Content-Type":"application/json"};
     const r=await fetch(url+"?limit=20",{headers});
     if(!r.ok) throw new Error("Discord HTTP "+r.status);
     const msgs=await r.json();
-    const pending=msgs.filter(x=>!x.author?.bot&&x.author?.id===env.DISCORD_OWNER_ID&&x.attachments?.some(a=>a.content_type?.startsWith("image/"))&&!(x.reactions||[]).some(y=>y.me&&y.emoji?.name==="📷"));
-    for(const x of pending.slice(0,3)){
-      const post=await fetch(url,{method:"POST",headers,body:JSON.stringify({content:"📷 이미지 접수 확인. 현재 OCR 및 실제 배당 기록 동기화는 미연결 상태입니다. 자산에 반영되지 않았습니다.",message_reference:{message_id:x.id,fail_if_not_exists:false},allowed_mentions:{parse:[],replied_user:false},nonce:x.id,enforce_nonce:true})});
-      if(!post.ok)throw new Error("Discord reply HTTP "+post.status);
-      const ack=await fetch(url+"/"+encodeURIComponent(x.id)+"/reactions/"+encodeURIComponent("📷")+"/@me",{method:"PUT",headers});
-      if(!ack.ok)throw new Error("Discord reaction HTTP "+ack.status);
-    }
+    const pending=msgs.filter(x=>!x.author?.bot&&x.author?.id===env.DISCORD_OWNER_ID&&x.attachments?.some(a=>a.content_type?.startsWith("image/"))&&!(x.reactions||[]).some(y=>y.me&&["✅","❓"].includes(y.emoji?.name)));
+    if(pending.length && m%5===0) await dispatch(env,"discord-ocr.yml");
   } catch(e) { console.error("Discord:",e.message); }
 }
 
