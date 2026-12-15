@@ -44,6 +44,25 @@ def main():
     print("Bot authentication OK")
     messages=call("GET",base,params={"limit":100}).json()
     print("Channel history access OK")
+    channel_info=call("GET",base.removesuffix("/messages")).json()
+    guild=channel_info.get("guild_id")
+    print("Target is guild text channel:",channel_info.get("type")==0)
+    print("Target is general channel:",channel_info.get("name") in ("일반","general"))
+    if guild:
+        member=s.get("https://discord.com/api/v10/guilds/"+guild+"/members/"+owner,timeout=20)
+        print("Configured owner guild membership HTTP:",member.status_code)
+    link=os.environ.get("OCR_MESSAGE_LINK","").strip()
+    if link:
+        match=re.fullmatch(r"https://(?:canary\.|ptb\.)?discord\.com/channels/(\d{17,20})/(\d{17,20})/(\d{17,20})/?",link)
+        if not match:raise RuntimeError("DIAG: invalid message link")
+        if match.group(1)!=guild or match.group(2)!=channel:raise RuntimeError("DIAG: message link points to different channel")
+        exact=call("GET",base+"/"+match.group(3)).json()
+        print("Exact message author matches owner:",exact.get("author",{}).get("id")==owner)
+        print("Exact message attachment count:",len(exact.get("attachments",[])))
+        messages=[exact]+[m for m in messages if m.get("id")!=exact.get("id")]
+        if exact.get("author",{}).get("id")!=owner:raise RuntimeError("DIAG: exact message author differs from configured owner")
+        if not exact.get("attachments"):raise RuntimeError("DIAG: exact message has no visible attachments")
+
     humans=[m for m in messages if not m.get("author",{}).get("bot") and m.get("author",{}).get("id")]
     owned=[m for m in humans if m["author"]["id"]==owner]
     print("Total messages:",len(messages))
@@ -65,7 +84,7 @@ def main():
     print("Owner messages:",sum(m.get("author",{}).get("id")==owner for m in messages))
     print("Owner messages with attachments:",sum(m.get("author",{}).get("id")==owner and bool(m.get("attachments")) for m in messages))
     processed=False
-    for m in reversed(messages):
+    for m in ([exact] if link else reversed(messages)):
         if m.get("author",{}).get("id")!=owner or m.get("author",{}).get("bot"):continue
         mid=m["id"]
         if any(x.get("me") and x.get("emoji",{}).get("name") in ("✅","❓") for x in m.get("reactions",[])):continue
@@ -105,6 +124,6 @@ if __name__=="__main__":
     try:main()
     except RuntimeError as exc:
         # Only internally constructed diagnostic messages are allowed.
-        raise SystemExit(str(exc) if str(exc) in ("DIAG: empty channel history; check channel and Read Message History","DIAG: no matching owner; check owner ID and target channel","DIAG: no visible owner attachments; check Message Content Intent and upload") or re.fullmatch(r"(?:Bot token missing|Channel ID format invalid|Owner ID format invalid|(?:bot identity|reaction|channel history|send reply): (?:network request failed|HTTP \d{3} Discord code (?:\d+|unknown)))",str(exc)) else "OCR runtime failure") from None
+        raise SystemExit(str(exc) if str(exc) in ("DIAG: invalid message link","DIAG: message link points to different channel","DIAG: exact message author differs from configured owner","DIAG: exact message has no visible attachments","DIAG: empty channel history; check channel and Read Message History","DIAG: no matching owner; check owner ID and target channel","DIAG: no visible owner attachments; check Message Content Intent and upload") or re.fullmatch(r"(?:Bot token missing|Channel ID format invalid|Owner ID format invalid|(?:bot identity|reaction|channel history|send reply): (?:network request failed|HTTP \d{3} Discord code (?:\d+|unknown)))",str(exc)) else "OCR runtime failure") from None
     except Exception as exc:
         raise SystemExit("OCR job failed: "+type(exc).__name__) from None

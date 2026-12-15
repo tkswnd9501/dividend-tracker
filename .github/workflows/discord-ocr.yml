@@ -1,6 +1,11 @@
 name: Discord OCR
 on:
   workflow_dispatch:
+    inputs:
+      message_link:
+        description: "Optional Discord message link for exact diagnostic (manual test only)"
+        required: false
+        type: string
 permissions:
   contents: read
 concurrency:
@@ -23,4 +28,5 @@ jobs:
         env:
           DISCORD_BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
           DISCORD_CHANNEL_ID: ${{ secrets.DISCORD_CHANNEL_ID }}
+          OCR_MESSAGE_LINK: ${{ inputs.message_link }}
           DISCORD_OWNER_ID: ${{ secrets.DISCORD_OWNER_ID }}
