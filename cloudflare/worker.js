@@ -19,22 +19,25 @@ async function discordArchive(env){
  if(!env.DISCORD_BOT_TOKEN||!env.DISCORD_CHANNEL_ID){console.error("Discord runtime configuration missing");return;}
  const headers={Authorization:"Bot "+env.DISCORD_BOT_TOKEN,"User-Agent":"DiscordBot (dividend-tracker, 1.0)","Content-Type":"application/json"};
  async function call(path,body){const r=await fetch("https://discord.com/api/v10/"+path,{headers,method:body?"POST":"GET",...(body?{body:JSON.stringify(body)}:{})});if(!r.ok)throw Error("Discord HTTP "+r.status);return r.json();}
- const bot=(await call("users/@me")).id,ch=await call("channels/"+env.DISCORD_CHANNEL_ID);
+ const [identity,ch,recent]=await Promise.all([call("users/@me"),call("channels/"+env.DISCORD_CHANNEL_ID),call("channels/"+env.DISCORD_CHANNEL_ID+"/messages?limit=100")]);
+ const bot=identity.id;
  if(ch.type!==0||!ch.guild_id)throw Error("Channel verification failed");
  const owner=(await call("guilds/"+ch.guild_id)).owner_id;
  if(!owner||owner===bot)throw Error("Owner verification failed");
- const messages=[];let before="";
- for(let i=0;i<5;i++){const batch=await call("channels/"+env.DISCORD_CHANNEL_ID+"/messages?limit=100"+(before?"&before="+before:""));messages.push(...batch);if(batch.length<100)break;before=batch.at(-1).id;}
+ const messages=[...recent];
  // Login delivery must not depend on dividend ingestion succeeding.
- for(const m of messages){
+ for(const m of recent){
   if(m.author?.id!==owner||m.author?.bot||m.content?.trim()!=="!login"||Date.now()-Date.parse(m.timestamp)>600000)continue;
   const claimed=await env.DB.prepare("INSERT OR IGNORE INTO login_messages(message_id) VALUES(?)").bind(m.id).run();
   if(!claimed.meta.changes)continue;
   const token=random();
   await env.DB.prepare("INSERT INTO login_links VALUES(?,?)").bind(await hash(token),nowSeconds()+600).run();
   try{const dm=await call("users/@me/channels",{recipient_id:owner});await call("channels/"+dm.id+"/messages",{content:"배당 트래커 로그인 (10분, 1회용): https://"+HOST+"/login#"+token,allowed_mentions:{parse:[]},flags:4});console.log("Login DM delivered");}
-  catch(e){await env.DB.prepare("DELETE FROM login_links WHERE token_hash=?").bind(await hash(token)).run();await env.DB.prepare("DELETE FROM login_messages WHERE message_id=?").bind(m.id).run();console.error("Login DM delivery failed:",/^Discord HTTP \\d{3}$/.test(e.message)?e.message:"internal error");try{await call("channels/"+env.DISCORD_CHANNEL_ID+"/messages",{content:"로그인 링크를 DM으로 전달하지 못했습니다. 서버의 개인정보 설정에서 다이렉트 메시지를 허용해 주세요. 보안을 위해 채널에는 로그인 링크를 게시하지 않습니다.",message_reference:{message_id:m.id},allowed_mentions:{parse:[],replied_user:false},nonce:m.id+"-dm",enforce_nonce:true});}catch{}break;}
+  catch(e){await env.DB.prepare("DELETE FROM login_links WHERE token_hash=?").bind(await hash(token)).run();await env.DB.prepare("DELETE FROM login_messages WHERE message_id=?").bind(m.id).run();console.error("Login DM delivery failed:",/^Discord HTTP \d{3}$/.test(e.message)?e.message:"internal error");try{await call("channels/"+env.DISCORD_CHANNEL_ID+"/messages",{content:"로그인 링크를 DM으로 전달하지 못했습니다. 서버의 개인정보 설정에서 다이렉트 메시지를 허용해 주세요. 보안을 위해 채널에는 로그인 링크를 게시하지 않습니다.",message_reference:{message_id:m.id},allowed_mentions:{parse:[],replied_user:false},nonce:m.id+"-dm",enforce_nonce:true});}catch{}break;}
  }
+ // Fetch older archive pages only after current login commands have been answered.
+ let batch=recent;
+ for(let i=1;i<5&&batch.length===100;i++){batch=await call("channels/"+env.DISCORD_CHANNEL_ID+"/messages?limit=100&before="+batch.at(-1).id);messages.push(...batch);}
  await ingest(env,extract(messages,bot,owner));
  await env.DB.batch([env.DB.prepare("DELETE FROM login_links WHERE expires<?").bind(nowSeconds()),env.DB.prepare("DELETE FROM sessions WHERE expires<?").bind(nowSeconds())]);
 }

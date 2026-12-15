@@ -28,7 +28,11 @@ jobs:
       - uses: actions/setup-python@v7.1.0
         with:
           python-version: '3.12'
-      - run: sudo apt-get update -qq && sudo apt-get install -y -qq tesseract-ocr tesseract-ocr-kor
+      - name: Install missing OCR packages
+        run: |
+          if ! command -v tesseract >/dev/null || ! tesseract --list-langs 2>/dev/null | grep -qx kor; then
+            sudo apt-get install -y -qq tesseract-ocr tesseract-ocr-kor || (sudo apt-get update -qq && sudo apt-get install -y -qq tesseract-ocr tesseract-ocr-kor)
+          fi
       - run: pip install requests Pillow
       - run: python scripts/test_discord_ocr.py
       - run: python scripts/discord_ocr.py

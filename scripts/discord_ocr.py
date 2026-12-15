@@ -195,7 +195,8 @@ def main():
     print("Owner messages:",sum(m.get("author",{}).get("id")==owner for m in messages))
     print("Owner messages with attachments:",sum(m.get("author",{}).get("id")==owner and bool(m.get("attachments")) for m in messages))
     processed=False
-    for m in ([exact] if link else reversed(messages)):
+    count=0
+    for m in ([exact] if link else messages):
         if m.get("author",{}).get("id")!=owner or m.get("author",{}).get("bot"):continue
         mid=m["id"]
         # A failed legacy attempt is eligible once under this OCR revision.
@@ -229,8 +230,8 @@ def main():
         call("PUT",base+"/"+mid+"/reactions/"+quote("🆕")+"/@me")
         processed=True
         print("Discord reply and reaction sent; OCR candidate:",bool(candidate))
-        # Process remaining eligible images on subsequent automatic ticks.
-        break
+        count+=1
+        if count>=5:break
     if not processed:
         print("No new supported image: already processed or unsupported attachment type")
 if __name__=="__main__":
