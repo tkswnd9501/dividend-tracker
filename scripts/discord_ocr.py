@@ -44,8 +44,27 @@ def main():
     print("Bot authentication OK")
     messages=call("GET",base,params={"limit":100}).json()
     print("Channel history access OK")
+    humans=[m for m in messages if not m.get("author",{}).get("bot") and m.get("author",{}).get("id")]
+    owned=[m for m in humans if m["author"]["id"]==owner]
+    print("Total messages:",len(messages))
+    print("Human messages:",len(humans))
+    print("Distinct human authors:",len({m["author"]["id"] for m in humans}))
+    print("Human messages with attachments:",sum(bool(m.get("attachments")) for m in humans))
+    print("Owner ID equals bot ID:",owner==bot)
+    print("Owner ID equals channel ID:",owner==channel)
+    print("Owner ID matches fetched human author:",bool(owned))
+    print("Owner messages with visible text:",sum(bool(m.get("content")) for m in owned))
+    print("Owner messages already marked:",sum(any(x.get("me") and x.get("emoji",{}).get("name") in ("✅","❓") for x in m.get("reactions",[])) for m in owned))
+    if not messages:
+        raise RuntimeError("DIAG: empty channel history; check channel and Read Message History")
+    if not owned:
+        raise RuntimeError("DIAG: no matching owner; check owner ID and target channel")
+    if not any(m.get("attachments") for m in owned):
+        raise RuntimeError("DIAG: no visible owner attachments; check Message Content Intent and upload")
+
     print("Owner messages:",sum(m.get("author",{}).get("id")==owner for m in messages))
     print("Owner messages with attachments:",sum(m.get("author",{}).get("id")==owner and bool(m.get("attachments")) for m in messages))
+    processed=False
     for m in reversed(messages):
         if m.get("author",{}).get("id")!=owner or m.get("author",{}).get("bot"):continue
         mid=m["id"]
@@ -53,6 +72,7 @@ def main():
         if any(x.get("author",{}).get("id")==bot and x.get("message_reference",{}).get("message_id")==mid and x.get("content","").startswith("[DIVIDEND-OCR]") for x in messages):continue
         imgs=[a for a in m.get("attachments",[]) if a.get("content_type","").split(";")[0] in ("image/png","image/jpeg","image/webp")]
         if not imgs:continue
+        print("Eligible owner image message found")
         candidate=None
         if len(imgs)==1 and 0<imgs[0].get("size",0)<=8_000_000:
             u=urlparse(imgs[0]["url"])
@@ -76,11 +96,15 @@ def main():
         call("POST",base,json={"content":content,"message_reference":{"message_id":mid,"fail_if_not_exists":True},"allowed_mentions":{"parse":[],"replied_user":False},"nonce":mid,"enforce_nonce":True})
         from urllib.parse import quote
         call("PUT",base+"/"+mid+"/reactions/"+quote("✅" if candidate else "❓")+"/@me")
+        processed=True
+        print("Discord reply and reaction sent; OCR candidate:",bool(candidate))
         break
+    if not processed:
+        print("No new supported image: already processed or unsupported attachment type")
 if __name__=="__main__":
     try:main()
     except RuntimeError as exc:
         # Only internally constructed diagnostic messages are allowed.
-        raise SystemExit(str(exc) if re.fullmatch(r"(?:Bot token missing|Channel ID format invalid|Owner ID format invalid|(?:bot identity|reaction|channel history|send reply): (?:network request failed|HTTP \d{3} Discord code (?:\d+|unknown)))",str(exc)) else "OCR runtime failure") from None
+        raise SystemExit(str(exc) if str(exc) in ("DIAG: empty channel history; check channel and Read Message History","DIAG: no matching owner; check owner ID and target channel","DIAG: no visible owner attachments; check Message Content Intent and upload") or re.fullmatch(r"(?:Bot token missing|Channel ID format invalid|Owner ID format invalid|(?:bot identity|reaction|channel history|send reply): (?:network request failed|HTTP \d{3} Discord code (?:\d+|unknown)))",str(exc)) else "OCR runtime failure") from None
     except Exception as exc:
         raise SystemExit("OCR job failed: "+type(exc).__name__) from None
