@@ -10,18 +10,38 @@ async function syncToken(env){
 }
 async function tokenHash(t){return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",encoder.encode(t))),x=>x.toString(16).padStart(2,"0")).join("");}
 function equalToken(a,b){if(a.length!==b.length)return false;let x=0;for(let i=0;i<a.length;i++)x|=a.charCodeAt(i)^b.charCodeAt(i);return x===0;}
-const apiHeaders={"Access-Control-Allow-Origin":TRACKER_ORIGIN,"Access-Control-Allow-Methods":"GET, OPTIONS","Access-Control-Allow-Headers":"Authorization","Vary":"Origin","Cache-Control":"no-store","X-Content-Type-Options":"nosniff","Content-Type":"application/json"};
+const finite=(x,min=0,max=1e15)=>typeof x==='number'&&Number.isFinite(x)&&x>=min&&x<=max;
+const text=(x,n=80)=>typeof x==='string'&&x.length>0&&x.length<=n;
+const symbol=x=>text(x,20)&&/^[A-Z0-9.^=-]+$/.test(x);
+function validate(s){if(!s||!['holdings','cash','dividends'].every(k=>Array.isArray(s[k])&&s[k].length<=10000))throw Error('잘못된 백업');for(const k of ['fx','goal','contrib'])if(!finite(s[k]))throw Error();if(!finite(s.tax,0,100)||!finite(s.priceGrowth,-90,100)||!finite(s.divGrowth,-90,100))throw Error();for(const h of s.holdings)if(!symbol(h.symbol)||!['일반','ISA','연금'].includes(h.account)||!finite(h.qty,0.000001)||!finite(h.cost))throw Error();for(const c of s.cash)if(!text(c.name)||!finite(c.amount)||!finite(c.rate,0,100))throw Error();for(const c of s.cash){c.type=c.type||'예금';c.monthly=c.monthly??0;c.start=c.start||'';c.end=c.end||'';c.exempt=c.exempt===true;if(!['예금','적금','현금'].includes(c.type)||!finite(c.monthly)||!(c.start===''||isoDate(c.start))||!(c.end===''||isoDate(c.end))||(c.start&&c.end&&c.start>c.end))throw Error();}for(const k of ['inflation','baseRate']){if(s[k]===undefined)s[k]=k==='inflation'?2.7:3.25;if(!finite(s[k],0,100))throw Error();}for(const d of s.dividends)if(!symbol(d.symbol)||!/^\d{4}-\d{2}-\d{2}$/.test(d.date)||!finite(d.amount)||!['USD','KRW'].includes(d.currency)||!finite(d.fx,d.currency==='USD'?0.000001:0))throw Error();if(s.holdings.some(h=>h.costCurrency!==undefined&&!['KRW','USD','LOCAL'].includes(h.costCurrency)))throw Error();if(!isoDate(s.snapshotDate))s.snapshotDate='2026-12-15';if(s.autoBuys===undefined)s.autoBuys=[];if(!Array.isArray(s.autoBuys)||s.autoBuys.length>100||s.autoBuys.some(a=>!symbol(a.symbol)||!finite(a.amount)||!['weekday','weekly','monthly'].includes(a.period)||(a.startDate!==undefined&&!isoDate(a.startDate))))throw Error();for(const a of s.autoBuys)if(!a.startDate)a.startDate=dateNY();return s;}
+function dateNY(){const parts=Object.fromEntries(new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date()).map(x=>[x.type,x.value]));return parts.year+'-'+parts.month+'-'+parts.day;}
+function isoDate(x){return typeof x==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(x)&&Number.isFinite(Date.parse(x))&&new Date(x).toISOString().slice(0,10)===x;}
+
+const apiHeaders={"Access-Control-Allow-Origin":TRACKER_ORIGIN,"Access-Control-Allow-Methods":"GET, PUT, OPTIONS","Access-Control-Allow-Headers":"Authorization, Content-Type","Vary":"Origin","Cache-Control":"no-store","X-Content-Type-Options":"nosniff","Content-Type":"application/json"};
 function apiResponse(data,status=200){return new Response(JSON.stringify(data),{status,headers:apiHeaders});}
 async function syncApi(req,env){
  const u=new URL(req.url);
- if(u.pathname!=="/api/dividends")return new Response("Not found",{status:404});
+ if(!["/api/dividends","/api/portfolio"].includes(u.pathname))return new Response("Not found",{status:404});
  if(req.headers.get("Origin")!==TRACKER_ORIGIN)return apiResponse({},403);
  if(req.method==="OPTIONS")return new Response(null,{status:204,headers:apiHeaders});
- if(req.method!=="GET")return apiResponse({},405);
+ if(req.method!=="GET"&&!(u.pathname==="/api/portfolio"&&req.method==="PUT"))return apiResponse({},405);
  const candidate=(req.headers.get("Authorization")||"").match(/^Bearer ([a-f0-9]{64})$/)?.[1];
  if(!candidate)return apiResponse({},401);
  if(!equalToken(candidate,await syncToken(env)))return apiResponse({},401);
  if(!env.DB)return apiResponse({},503);
+ if(u.pathname==="/api/portfolio"){
+  const current=await env.DB.prepare("SELECT revision,payload FROM portfolio WHERE id=1").first();
+  if(req.method==="GET")return apiResponse(current?{revision:current.revision,state:JSON.parse(current.payload)}:{revision:0,state:null});
+  let body;try{const raw=await req.text();if(encoder.encode(raw).length>500000)return apiResponse({},413);body=JSON.parse(raw);if(!Number.isSafeInteger(body.revision)||body.revision<0)throw Error();body.state=validate(body.state);}catch{return apiResponse({},400);}
+  const payload=JSON.stringify(body.state);
+  if(body.revision!==(current?.revision??0))return apiResponse({},409);
+  if(!current){
+   const r=await env.DB.prepare("INSERT OR IGNORE INTO portfolio(id,revision,payload) VALUES(1,1,?)").bind(payload).run();
+   return r.meta.changes?apiResponse({revision:1}):apiResponse({},409);
+  }
+  const r=await env.DB.prepare("UPDATE portfolio SET revision=revision+1,payload=? WHERE id=1 AND revision=?").bind(payload,body.revision).run();
+  return r.meta.changes?apiResponse({revision:body.revision+1}):apiResponse({},409);
+ }
  const r=await env.DB.prepare("SELECT date,symbol,currency,amount,gross,tax,fee,source_id AS id FROM dividends ORDER BY date DESC").all();
  return apiResponse({records:r.results});
 }

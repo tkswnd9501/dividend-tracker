@@ -242,7 +242,7 @@ function getSyncToken(){
  return localStorage.getItem(syncKey);
 }
 async function syncDiscord(){
- if(syncBusy||localReadFailed)return;
+ if(syncBusy||portfolioBusy||portfolioConflict||localReadFailed)return;
  const status=$("syncStatus");let token;
  try{token=getSyncToken();}catch{status.textContent="브라우저 저장소 접근 실패";return;}
  if(!token){status.textContent="Discord Bot이 DM으로 보내는 최초 연결 링크를 열면 자동 동기화됩니다.";return;}
@@ -261,4 +261,52 @@ async function syncDiscord(){
  }catch(e){status.textContent=e.message==="auth"?"연결 인증 실패 · 기존 기록 유지":"동기화 실패 · 기존 기록 유지";}finally{syncBusy=false;}
 }
 
-setInterval(refresh,300000);setInterval(syncDiscord,60000);$('refresh').onclick=refresh;syncFields();$('autoForm').elements.startDate.value=dateNY();render();refresh().then(syncDiscord);
+
+const portfolioEndpoint="https://dividend-tracker.tkswnd9501-c23.workers.dev/api/portfolio";
+const baselineKey="dividend-tracker-portfolio-base-v1";
+const recoveryKey="dividend-tracker-portfolio-recovery-v1";
+let portfolioBusy=false, portfolioConflict=false;
+function portfolioPayload(){return JSON.stringify(state);}
+function baseline(){try{return JSON.parse(localStorage.getItem(baselineKey)||"null");}catch{return null;}}
+function setBaseline(revision,payload){localStorage.setItem(baselineKey,JSON.stringify({revision,payload}));}
+function hasLocalPortfolio(){return state.holdings.length||state.cash.length||state.dividends.length||state.autoBuys.length||portfolioPayload()!==JSON.stringify(defaults());}
+async function syncPortfolio(){
+ if(portfolioBusy||syncBusy||localReadFailed||portfolioConflict)return;
+ const status=$("portfolioStatus");let token;try{token=getSyncToken();}catch{return;}
+ if(!token){status.textContent="PC와 모바일에서 동일한 Discord 최초 연결 링크를 열어 주세요.";return;}
+ portfolioBusy=true;
+ const request=async(method,body)=>fetch(portfolioEndpoint,{method,headers:{Authorization:"Bearer "+token,...(body?{"Content-Type":"application/json"}:{})},...(body?{body:JSON.stringify(body)}:{}),cache:"no-store",credentials:"omit",redirect:"error"});
+ try{
+  const before=portfolioPayload(),base=baseline();
+  const r=await request("GET");if(!r.ok)throw Error("http");
+  const remote=await r.json();if(!Number.isSafeInteger(remote.revision)||remote.revision<0)throw Error("shape");
+  if(before!==portfolioPayload())return;
+  if(remote.state!==null)remote.state=validate(remote.state);
+  const remotePayload=remote.state===null?null:JSON.stringify(remote.state);
+  const dirty=base?before!==base.payload:!!hasLocalPortfolio();
+  async function push(){
+   const result=await request("PUT",{revision:remote.revision,state:JSON.parse(before)});
+   if(result.status===409){status.textContent="다른 기기에서 변경됨 · 다음 동기화에서 확인";return;}
+   if(!result.ok)throw Error("write");
+   const ack=await result.json();setBaseline(ack.revision,before);status.textContent="전체 자산 동기화 완료";
+  }
+  if(remote.state===null){if(dirty)await push();else status.textContent="기존 기록이 있는 PC에서 먼저 연결해 주세요.";return;}
+  if(before===remotePayload){setBaseline(remote.revision,before);status.textContent="전체 자산 동기화 완료";return;}
+  if(dirty&&(!base||remote.revision!==base.revision)){
+   localStorage.setItem(recoveryKey,before);
+   portfolioConflict=true;status.textContent="기기별 기록이 다릅니다. 기존 기록을 보존했습니다. 아래 버튼으로 선택하세요.";
+   $("portfolioResolve").hidden=false;return;
+  }
+  if(dirty){await push();return;}
+  localStorage.setItem(recoveryKey,before);
+  localStorage.setItem(KEY,remotePayload);state=remote.state;setBaseline(remote.revision,remotePayload);syncFields();render();status.textContent="전체 자산 동기화 완료";
+ }catch{status.textContent="전체 자산 동기화 실패 · 기존 기록 유지";}finally{portfolioBusy=false;}
+}
+$("portfolioResolve").onclick=async()=>{
+ if(!confirm("현재 기기의 기록을 별도 복구 사본으로 보존하고 서버 기록을 불러올까요? 먼저 백업 저장을 권장합니다."))return;
+ try{const token=getSyncToken();const r=await fetch(portfolioEndpoint,{headers:{Authorization:"Bearer "+token},cache:"no-store",credentials:"omit",redirect:"error"});if(!r.ok)throw Error();const d=await r.json();const next=validate(d.state);localStorage.setItem(recoveryKey,portfolioPayload());localStorage.setItem(KEY,JSON.stringify(next));state=next;setBaseline(d.revision,JSON.stringify(next));portfolioConflict=false;$("portfolioResolve").hidden=true;syncFields();render();$("portfolioStatus").textContent="서버 기록 불러오기 완료";}catch{$("portfolioStatus").textContent="불러오기 실패 · 기존 기록 유지";}
+};
+$("portfolioRecovery").onclick=()=>{const raw=localStorage.getItem(recoveryKey);if(!raw){alert("복구 사본이 없습니다.");return;}const url=URL.createObjectURL(new Blob([raw],{type:"application/json"}));const el=document.createElement("a");el.href=url;el.download="dividend-recovery.json";el.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};
+async function syncAll(){await syncPortfolio();if(!portfolioConflict&&!portfolioBusy){await syncDiscord();await syncPortfolio();}}
+
+setInterval(refresh,300000);setInterval(syncAll,60000);$('refresh').onclick=refresh;syncFields();$('autoForm').elements.startDate.value=dateNY();render();refresh().then(syncAll);

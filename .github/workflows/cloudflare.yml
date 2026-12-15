@@ -53,5 +53,14 @@ jobs:
           token=hmac.new(os.environ["DISCORD_BOT_TOKEN"].encode(),b"dividend-tracker-readonly-sync-v1",hashlib.sha256).hexdigest()
           status,data=check(token)
           assert status==200 and isinstance(data.get("records"),list),"Authenticated sync failed"
-          print("Anonymous denied; authenticated sync OK")
+          portfolio_url=url.replace("/api/dividends","/api/portfolio")
+          req=urllib.request.Request(portfolio_url,headers={"Origin":origin,"Authorization":"Bearer "+token})
+          with urllib.request.urlopen(req,timeout=20) as r:
+              d=json.load(r)
+              assert isinstance(d.get("revision"),int) and "state" in d
+          try:
+              urllib.request.urlopen(urllib.request.Request(portfolio_url,headers={"Origin":origin}),timeout=20)
+              raise AssertionError("Anonymous portfolio access allowed")
+          except urllib.error.HTTPError as e:assert e.code==401
+          print("Anonymous denied; authenticated dividend and portfolio reads OK")
           PY
