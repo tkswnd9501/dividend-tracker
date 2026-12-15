@@ -1,6 +1,43 @@
+
+const origin="https://tkswnd9501.github.io";
+function reply(data,status=200){return new Response(JSON.stringify(data),{status,headers:{"Access-Control-Allow-Origin":origin,"Access-Control-Allow-Headers":"Authorization","Access-Control-Allow-Methods":"GET, OPTIONS","Cache-Control":"no-store","Content-Type":"application/json","Vary":"Origin"}});}
+async function receipts(req,env){
+ if(new URL(req.url).pathname!=="/api/dividends")return reply({},404);
+ if(req.headers.get("Origin")!==origin)return reply({},403);
+ if(req.method==="OPTIONS")return reply(null);
+ if(req.method!=="GET")return reply({},405);
+ if(!env.DIVIDEND_SYNC_KEY||env.DIVIDEND_SYNC_KEY.length<32)return reply({},503);
+ const enc=new TextEncoder(),digest=async x=>new Uint8Array(await crypto.subtle.digest("SHA-256",enc.encode(x)));
+ const x=await digest(req.headers.get("Authorization")||""),y=await digest("Bearer "+env.DIVIDEND_SYNC_KEY);let diff=0;for(let i=0;i<x.length;i++)diff|=x[i]^y[i];if(diff)return reply({},401);
+ try{
+ const headers={Authorization:"Bot "+env.DISCORD_BOT_TOKEN,"User-Agent":"DiscordBot (dividend-tracker, 1.0)"};
+ async function get(path){const r=await fetch("https://discord.com/api/v10/"+path,{headers});if(!r.ok)throw Error();return r.json();}
+ const bot=(await get("users/@me")).id;
+ const ch=await get("channels/"+env.DISCORD_CHANNEL_ID);
+ if(ch.type!==0||!ch.guild_id)throw Error();
+ const owner=(await get("guilds/"+ch.guild_id)).owner_id;
+ if(!owner||owner===bot)throw Error();
+ const msgs=[];let before="";
+ for(let i=0;i<5;i++){const batch=await get("channels/"+env.DISCORD_CHANNEL_ID+"/messages?limit=100"+(before?"&before="+before:""));msgs.push(...batch);if(batch.length<100)break;before=batch.at(-1).id;}
+ return reply({records:extract(msgs,bot,owner)});
+ }catch{return reply({},502);}
+}
+function extract(msgs,bot,owner){
+ const src=new Map(msgs.map(m=>[m.id,m])),out=new Map();
+ for(const m of msgs){
+ if(m.author?.id!==bot)continue;
+ const o=src.get(m.message_reference?.message_id);
+ if(!o||o.author?.id!==owner||o.author?.bot||!o.attachments?.some(a=>a.content_type?.startsWith("image/")))continue;
+ const match=m.content?.match(/^\[DIVIDEND-OCR(?: v\d+)?\] (\{[^\r\n]+\})/);if(!match)continue;
+ let d;try{d=JSON.parse(match[1]);}catch{continue;}
+ if(!d||!["VOO","QQQM","SPYI","DIVO","SCHD"].includes(d.symbol)||!["USD","KRW"].includes(d.currency)||typeof d.date!=="string"||!/^\d{4}-\d{2}-\d{2}$/.test(d.date)||!Number.isFinite(Date.parse(d.date))||new Date(d.date).toISOString().slice(0,10)!==d.date||typeof d.amount!=="number"||!Number.isFinite(d.amount)||d.amount<=0||d.amount>1e10)continue;
+ const key=[d.date,d.symbol,d.currency,d.amount].join(":");if(!out.has(key))out.set(key,{date:d.date,symbol:d.symbol,currency:d.currency,amount:d.amount,id:o.id});
+ }
+ return [...out.values()];
+}
 // Scheduler only. No public HTTP endpoint or portfolio storage.
 export default {
-  async fetch() { return new Response("Not found", {status:404}); },
+  async fetch(request,env) { return receipts(request,env); },
   async scheduled(event, env, ctx) {
     ctx.waitUntil(tick(new Date(event.scheduledTime), env));
   }
