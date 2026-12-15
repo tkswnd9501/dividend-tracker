@@ -1,11 +1,36 @@
 """Owner-only OCR. Never print OCR, attachment URLs, or financial data."""
 import os, re, json, subprocess, tempfile, datetime, hashlib
+from decimal import Decimal
 import requests
 from urllib.parse import urlparse
 from pathlib import Path
 
 TICKERS = r"VOO|QQQM|SPYI|DIVO|SCHD"
+def parse_toss(text):
+    # Only accept the explicitly labelled gross, foreign tax and fee in a deposit receipt.
+    compact=re.sub(r"\s+", "", text)
+    if "외화배당금입금" not in compact:return None
+    symbols=set(re.findall(r"\b("+TICKERS+r")\b",text.upper()))
+    dates=set(re.findall(r"(20\d{2})년(\d{1,2})월(\d{1,2})일",compact))
+    if len(symbols)!=1 or len(dates)!=1:return None
+    def usd(label):
+        matches=re.findall(label+r"[:：]?\$([0-9]+(?:\.[0-9]{1,2})?)(?![0-9.])",compact)
+        if len(matches)!=1:raise ValueError()
+        return Decimal(matches[0])
+    try:
+        date=datetime.date(*map(int,next(iter(dates))))
+        gross=usd(r"총금액[（(]세전[）)]")
+        tax=usd("외국납부세금")
+        fee=usd("수수료")
+        net=gross-tax-fee
+        # Require the displayed net amount to agree with the calculation.
+        displayed=re.findall(r"\$\s*([0-9]+(?:\.[0-9]{1,2})?)(?![0-9.])",text.split("거래유형")[0] if "거래유형" in text else re.split(r"거래\s*유형",text)[0])
+        if len(displayed)!=1 or Decimal(displayed[0])!=net or net<=0 or date>datetime.date.today():return None
+        return dict(date=date.isoformat(),symbol=next(iter(symbols)),amount=float(net),currency="USD")
+    except (ValueError,ArithmeticError):return None
+
 def parse(text):
+    if '외화배당금입금' in re.sub(r'\s+', '', text):return parse_toss(text)
     # Require explicit net amount, currency and date; never infer from other amounts.
     if not re.search(r"배당|분배금", text): return None
     symbols = set(re.findall(r"\b("+TICKERS+r")\b", text.upper()))
@@ -48,9 +73,13 @@ def main():
     guild=channel_info.get("guild_id")
     print("Target is guild text channel:",channel_info.get("type")==0)
     print("Target is general channel:",channel_info.get("name") in ("일반","general"))
-    if guild:
-        member=s.get("https://discord.com/api/v10/guilds/"+guild+"/members/"+owner,timeout=20)
-        print("Configured owner guild membership HTTP:",member.status_code)
+    if not guild or channel_info.get("type")!=0:raise RuntimeError("DIAG: target must be guild text channel")
+    guild_info=call("GET","https://discord.com/api/v10/guilds/"+guild).json()
+    verified_owner=guild_info.get("owner_id","")
+    if not re.fullmatch(r"\d{17,20}",verified_owner) or verified_owner==bot:raise RuntimeError("DIAG: guild owner verification failed")
+    print("Configured ID matches verified server owner:",owner==verified_owner)
+    owner=verified_owner
+    print("Authorization: verified guild owner only")
     link=os.environ.get("OCR_MESSAGE_LINK","").strip()
     if link:
         match=re.fullmatch(r"https://(?:canary\.|ptb\.)?discord\.com/channels/(\d{17,20})/(\d{17,20})/(\d{17,20})/?",link)
@@ -77,9 +106,9 @@ def main():
     if not messages:
         raise RuntimeError("DIAG: empty channel history; check channel and Read Message History")
     if not owned:
-        raise RuntimeError("DIAG: no matching owner; check owner ID and target channel")
+        print("No messages from verified guild owner in recent history");return
     if not any(m.get("attachments") for m in owned):
-        raise RuntimeError("DIAG: no visible owner attachments; check Message Content Intent and upload")
+        print("No visible owner attachments; check Message Content Intent and upload");return
 
     print("Owner messages:",sum(m.get("author",{}).get("id")==owner for m in messages))
     print("Owner messages with attachments:",sum(m.get("author",{}).get("id")==owner and bool(m.get("attachments")) for m in messages))
@@ -88,8 +117,8 @@ def main():
         if m.get("author",{}).get("id")!=owner or m.get("author",{}).get("bot"):continue
         mid=m["id"]
         if any(x.get("me") and x.get("emoji",{}).get("name") in ("✅","❓") for x in m.get("reactions",[])):continue
-        if any(x.get("author",{}).get("id")==bot and x.get("message_reference",{}).get("message_id")==mid and x.get("content","").startswith("[DIVIDEND-OCR]") for x in messages):continue
-        imgs=[a for a in m.get("attachments",[]) if a.get("content_type","").split(";")[0] in ("image/png","image/jpeg","image/webp")]
+        if any(x.get("author",{}).get("id")==bot and (x.get("message_reference") or {}).get("message_id")==mid and x.get("content","").startswith("[DIVIDEND-OCR]") for x in messages):continue
+        imgs=[a for a in m.get("attachments",[]) if (a.get("content_type") or "").split(";")[0] in ("image/png","image/jpeg","image/webp")]
         if not imgs:continue
         print("Eligible owner image message found")
         candidate=None
@@ -110,7 +139,7 @@ def main():
                     candidate=parse(out.stdout.decode("utf-8",errors="replace"))
         content="[DIVIDEND-OCR] "
         if candidate:
-            content+=json.dumps(candidate,ensure_ascii=False,separators=(",",":"))+"\nOCR 후보입니다. 날짜·종목·세후 금액을 확인한 뒤 이 답글에 ✅ 반응을 달면 승인됩니다. USD는 웹에서 실제 입금 환율을 입력해야 합니다."
+            content+=json.dumps(candidate,ensure_ascii=False,separators=(",",":"))+"\nOCR 후보입니다. 날짜·종목·세후 금액을 확인하세요. 트래커 자동 저장은 아직 연결되지 않았습니다."
         else:content+="명확한 날짜, 종목, 세후 수령액 및 통화를 확인하지 못했습니다. 자동 등록하지 않습니다."
         call("POST",base,json={"content":content,"message_reference":{"message_id":mid,"fail_if_not_exists":True},"allowed_mentions":{"parse":[],"replied_user":False},"nonce":mid,"enforce_nonce":True})
         from urllib.parse import quote
@@ -124,6 +153,6 @@ if __name__=="__main__":
     try:main()
     except RuntimeError as exc:
         # Only internally constructed diagnostic messages are allowed.
-        raise SystemExit(str(exc) if str(exc) in ("DIAG: invalid message link","DIAG: message link points to different channel","DIAG: exact message author differs from configured owner","DIAG: exact message has no visible attachments","DIAG: empty channel history; check channel and Read Message History","DIAG: no matching owner; check owner ID and target channel","DIAG: no visible owner attachments; check Message Content Intent and upload") or re.fullmatch(r"(?:Bot token missing|Channel ID format invalid|Owner ID format invalid|(?:bot identity|reaction|channel history|send reply): (?:network request failed|HTTP \d{3} Discord code (?:\d+|unknown)))",str(exc)) else "OCR runtime failure") from None
+        raise SystemExit(str(exc) if str(exc) in ("DIAG: target must be guild text channel","DIAG: guild owner verification failed","DIAG: invalid message link","DIAG: message link points to different channel","DIAG: exact message author differs from configured owner","DIAG: exact message has no visible attachments","DIAG: empty channel history; check channel and Read Message History","DIAG: no matching owner; check owner ID and target channel","DIAG: no visible owner attachments; check Message Content Intent and upload") or re.fullmatch(r"(?:Bot token missing|Channel ID format invalid|Owner ID format invalid|(?:bot identity|reaction|channel history|send reply): (?:network request failed|HTTP \d{3} Discord code (?:\d+|unknown)))",str(exc)) else "OCR runtime failure") from None
     except Exception as exc:
         raise SystemExit("OCR job failed: "+type(exc).__name__) from None

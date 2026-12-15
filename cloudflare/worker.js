@@ -23,14 +23,18 @@ async function tick(now, env) {
     try { await notifyCalendar(now,env); } catch(e) { console.error("Calendar:",e.message); }
   }
   // OCR is opt-in; no images or financial details in workflow dispatch.
-  if(env.DISCORD_SYNC_ENABLED !== "true" || !env.DISCORD_BOT_TOKEN || !env.DISCORD_CHANNEL_ID || !env.DISCORD_OWNER_ID) return;
+  if(env.DISCORD_SYNC_ENABLED !== "true" || !env.DISCORD_BOT_TOKEN || !env.DISCORD_CHANNEL_ID  ) return;
   try {
     const url="https://discord.com/api/v10/channels/"+encodeURIComponent(env.DISCORD_CHANNEL_ID)+"/messages";
     const headers={Authorization:"Bot "+env.DISCORD_BOT_TOKEN,"User-Agent":"DiscordBot (https://github.com/tkswnd9501/dividend-tracker, 1.0)","Content-Type":"application/json"};
     const r=await fetch(url+"?limit=20",{headers});
     if(!r.ok) throw new Error("Discord HTTP "+r.status);
     const msgs=await r.json();
-    const pending=msgs.filter(x=>!x.author?.bot&&x.author?.id===env.DISCORD_OWNER_ID&&x.attachments?.some(a=>a.content_type?.startsWith("image/"))&&!(x.reactions||[]).some(y=>y.me&&["✅","❓"].includes(y.emoji?.name)));
+    const ch=await fetch(url.replace(/\/messages$/,""),{headers});if(!ch.ok)throw new Error("Channel verification HTTP "+ch.status);
+    const info=await ch.json();if(info.type!==0||!info.guild_id)return;
+    const g=await fetch("https://discord.com/api/v10/guilds/"+encodeURIComponent(info.guild_id),{headers});if(!g.ok)throw new Error("Guild verification HTTP "+g.status);
+    const owner=(await g.json()).owner_id;if(!/^\d{17,20}$/.test(owner||""))return;
+    const pending=msgs.filter(x=>!x.author?.bot&&x.author?.id===owner&&x.attachments?.some(a=>a.content_type?.startsWith("image/"))&&!(x.reactions||[]).some(y=>y.me&&["✅","❓"].includes(y.emoji?.name)));
     if(pending.length && m%5===0) await dispatch(env,"discord-ocr.yml");
   } catch(e) { console.error("Discord:",e.message); }
 }
