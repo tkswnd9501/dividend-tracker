@@ -16,24 +16,26 @@ async function ensureDB(env){if(!env.DB)throw Error("Database binding missing");
 function details(d){const v=[d.gross,d.tax,d.fee];if(v.every(x=>typeof x==="number"&&Number.isFinite(x)&&x>=0)&&Math.abs(d.gross-d.tax-d.fee-d.amount)<0.000001)return v;return [null,null,null];}
 async function ingest(env,records){for(const d of records){const [g,t,f]=details(d);const k=[d.date,d.symbol,d.currency,d.amount].join(":");await env.DB.prepare("INSERT INTO dividends(receipt_key,date,symbol,currency,amount,gross,tax,fee,source_id) VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(receipt_key) DO UPDATE SET gross=COALESCE(excluded.gross,dividends.gross),tax=COALESCE(excluded.tax,dividends.tax),fee=COALESCE(excluded.fee,dividends.fee)").bind(k,d.date,d.symbol,d.currency,d.amount,g,t,f,d.id).run();}}
 async function discordArchive(env){
+ if(!env.DISCORD_BOT_TOKEN||!env.DISCORD_CHANNEL_ID){console.error("Discord runtime configuration missing");return;}
  const headers={Authorization:"Bot "+env.DISCORD_BOT_TOKEN,"User-Agent":"DiscordBot (dividend-tracker, 1.0)","Content-Type":"application/json"};
- async function call(path,body){const r=await fetch("https://discord.com/api/v10/"+path,{headers,method:body?"POST":"GET",...(body?{body:JSON.stringify(body)}:{})});if(!r.ok)throw Error("Discord request failed");return r.json();}
+ async function call(path,body){const r=await fetch("https://discord.com/api/v10/"+path,{headers,method:body?"POST":"GET",...(body?{body:JSON.stringify(body)}:{})});if(!r.ok)throw Error("Discord HTTP "+r.status);return r.json();}
  const bot=(await call("users/@me")).id,ch=await call("channels/"+env.DISCORD_CHANNEL_ID);
  if(ch.type!==0||!ch.guild_id)throw Error("Channel verification failed");
  const owner=(await call("guilds/"+ch.guild_id)).owner_id;
  if(!owner||owner===bot)throw Error("Owner verification failed");
  const messages=[];let before="";
  for(let i=0;i<5;i++){const batch=await call("channels/"+env.DISCORD_CHANNEL_ID+"/messages?limit=100"+(before?"&before="+before:""));messages.push(...batch);if(batch.length<100)break;before=batch.at(-1).id;}
- await ingest(env,extract(messages,bot,owner));
+ // Login delivery must not depend on dividend ingestion succeeding.
  for(const m of messages){
   if(m.author?.id!==owner||m.author?.bot||m.content?.trim()!=="!login"||Date.now()-Date.parse(m.timestamp)>600000)continue;
   const claimed=await env.DB.prepare("INSERT OR IGNORE INTO login_messages(message_id) VALUES(?)").bind(m.id).run();
   if(!claimed.meta.changes)continue;
   const token=random();
   await env.DB.prepare("INSERT INTO login_links VALUES(?,?)").bind(await hash(token),nowSeconds()+600).run();
-  try{const dm=await call("users/@me/channels",{recipient_id:owner});await call("channels/"+dm.id+"/messages",{content:"배당 트래커 로그인 (10분, 1회용): https://"+HOST+"/login#"+token,allowed_mentions:{parse:[]},flags:4});}
-  catch{await env.DB.prepare("DELETE FROM login_links WHERE token_hash=?").bind(await hash(token)).run();await env.DB.prepare("DELETE FROM login_messages WHERE message_id=?").bind(m.id).run();break;}
+  try{const dm=await call("users/@me/channels",{recipient_id:owner});await call("channels/"+dm.id+"/messages",{content:"배당 트래커 로그인 (10분, 1회용): https://"+HOST+"/login#"+token,allowed_mentions:{parse:[]},flags:4});console.log("Login DM delivered");}
+  catch(e){await env.DB.prepare("DELETE FROM login_links WHERE token_hash=?").bind(await hash(token)).run();await env.DB.prepare("DELETE FROM login_messages WHERE message_id=?").bind(m.id).run();console.error("Login DM delivery failed:",/^Discord HTTP \\d{3}$/.test(e.message)?e.message:"internal error");try{await call("channels/"+env.DISCORD_CHANNEL_ID+"/messages",{content:"로그인 링크를 DM으로 전달하지 못했습니다. 서버의 개인정보 설정에서 다이렉트 메시지를 허용해 주세요. 보안을 위해 채널에는 로그인 링크를 게시하지 않습니다.",message_reference:{message_id:m.id},allowed_mentions:{parse:[],replied_user:false},nonce:m.id+"-dm",enforce_nonce:true});}catch{}break;}
  }
+ await ingest(env,extract(messages,bot,owner));
  await env.DB.batch([env.DB.prepare("DELETE FROM login_links WHERE expires<?").bind(nowSeconds()),env.DB.prepare("DELETE FROM sessions WHERE expires<?").bind(nowSeconds())]);
 }
 async function authorized(req,env){const token=(req.headers.get("Cookie")||"").match(/(?:^|;\s*)dt_session=([a-f0-9]{64})(?:;|$)/)?.[1];return !!(token&&await env.DB.prepare("SELECT 1 FROM sessions WHERE token_hash=? AND expires>?").bind(await hash(token),nowSeconds()).first());}
@@ -77,10 +79,10 @@ function extract(msgs,bot,owner){
 }
 // Scheduler only. No public HTTP endpoint or portfolio storage.
 export default {
-  async fetch(request,env) { return privateSite(request,env); },
+  async fetch(request,env) { try{return await privateSite(request,env);}catch{console.error("Private site request failed");return response("Service temporarily unavailable",503);} },
   async scheduled(event, env, ctx) {
     ctx.waitUntil(tick(new Date(event.scheduledTime), env));
-    ctx.waitUntil((async()=>{try{await ensureDB(env);await discordArchive(env);}catch{console.error("Private archive sync failed");}})());
+    ctx.waitUntil((async()=>{try{await ensureDB(env);await discordArchive(env);}catch(e){console.error("Private archive sync failed:",/^Discord HTTP \d{3}$/.test(e.message)?e.message:"internal error");}})());
   }
 };
 async function dispatch(env, workflow) {
