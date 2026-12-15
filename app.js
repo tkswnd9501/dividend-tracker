@@ -200,8 +200,8 @@ for(const plan of state.autoBuys){
 value+=estimatedValue;annual+=estimatedAnnual;
 $('estimateBasis').textContent='실제 등록 보유분 월 '+money(actualAnnual/12)+' + 기준일 이후 예상 매수분 월 '+money(estimatedAnnual/12)+' · '+state.snapshotDate+' 미국 거래일부터 추가 추정'+(estimatedMissing?' · '+estimatedMissing+'종목 시세 미수집':'');
 let cash=state.cash.reduce((s,c)=>s+c.amount,0);renderAssets(value,annual,missing+estimatedMissing);
-$('dividends').replaceChildren();state.dividends.forEach((d,i)=>{const v=d.amount*(d.currency==='USD'?d.fx:1);received+=v;if(d.date.slice(0,4)===String(new Date().getFullYear())){const month=Number(d.date.slice(5,7))-1;if(month>=0&&month<12)actual[month]+=v;}record($('dividends'),d.date+' · '+d.symbol+' · '+money(v),()=>{state.dividends.splice(i,1);save();});});
-const kpis=$('kpis');kpis.replaceChildren();for(const [k,v] of [['추정 총 자산',value+cash],['추정 주식 평가액',value],['연 예상 배당 (세후)',annual],['월 평균 배당',annual/12],['누적 수령 배당',received]]){const a=node('article','');a.append(node('span',k),node('strong',money(v)));kpis.append(a);} $('goalText').textContent='목표 달성률 '+(state.goal?num(annual/12/state.goal*100)+'%':'미설정')+(missing?' · 시세/환율 누락 '+missing+'종목 (합계 제외)':'');$('monthNote').textContent='최근 12개월 실제 주당 분배금 이력 × 현재 추정 보유 수량 × 현재 환율 × 세후 비율 · 배당락월 기준, 실제 입금월과 다를 수 있음'+(unallocated>0.01?' · 이력 미수집 금액 '+money(unallocated)+' 제외':'');bars('months',months);bars('actual',actual);
+$('dividends').replaceChildren();state.dividends.forEach((d,i)=>{const v=d.amount*(d.currency==='USD'?d.fx:1);received+=v;if(d.date.slice(0,4)===String(new Date().getFullYear())){const month=Number(d.date.slice(5,7))-1;if(month>=0&&month<12)actual[month]+=v;}record($('dividends'),d.date+' · '+d.symbol+' · '+(hasDetails(d)?'세전 '+num(d.gross)+' / 세금 '+num(d.tax)+' / 수수료 '+num(d.fee)+' / ':'세전·세금 미확인 / ')+'세후 '+num(d.amount)+' '+d.currency+' · '+money(v),()=>{state.dividends.splice(i,1);save();});});
+const kpis=$('kpis');kpis.replaceChildren();for(const [k,v] of [['추정 총 자산',value+cash],['추정 주식 평가액',value],['연 예상 배당 (세후)',annual],['월 평균 배당',annual/12],['누적 세후 배당',received],['확인된 세전 배당',state.dividends.filter(hasDetails).reduce((s,d)=>s+d.gross*(d.currency==='USD'?d.fx:1),0)],['확인된 납부 세금',state.dividends.filter(hasDetails).reduce((s,d)=>s+d.tax*(d.currency==='USD'?d.fx:1),0)]]){const a=node('article','');a.append(node('span',k),node('strong',money(v)));kpis.append(a);} $('goalText').textContent='목표 달성률 '+(state.goal?num(annual/12/state.goal*100)+'%':'미설정')+(missing?' · 시세/환율 누락 '+missing+'종목 (합계 제외)':'');$('monthNote').textContent='최근 12개월 실제 주당 분배금 이력 × 현재 추정 보유 수량 × 현재 환율 × 세후 비율 · 배당락월 기준, 실제 입금월과 다를 수 있음'+(unallocated>0.01?' · 이력 미수집 금액 '+money(unallocated)+' 제외':'');bars('months',months);bars('actual',actual);
 $('projection').replaceChildren();const points=forecast(value,annual,state.contrib+monthlyPlan(),state.priceGrowth,state.divGrowth);renderGoals(annual,points,missing);renderForecastChart(points);for(const year of [0,1,3,5,10,20,30,40]){const p=points[year*12];row($('projection'),[(year?year+'년 후':'현재')+' · '+(new Date().getFullYear()+year)+'년',money(p.dividend),money(p.dividend*12),money(p.value)]);}}
 $('snapshotDate').addEventListener('change',()=>{const d=$('snapshotDate').value;if(isoDate(d)&&d<=dateNY()){state.snapshotDate=d;save();}else $('snapshotDate').value=state.snapshotDate;});
 fields.forEach(k=>$(k).addEventListener('change',()=>{const n=Number($(k).value),min=k.endsWith('Growth')?-90:0,max=k==='tax'||k.endsWith('Growth')?100:1e15;if(finite(n,min,max)){state[k]=n;save();}else $(k).value=state[k];}));
@@ -215,28 +215,34 @@ $('export').onclick=()=>{const url=URL.createObjectURL(new Blob([JSON.stringify(
 $('import').onchange=async e=>{try{const f=e.target.files[0];if(!f||f.size>5000000)throw Error();const next=validate(JSON.parse(await f.text()));if(confirm('현재 기록을 백업 내용으로 교체할까요?')){state=next;syncFields();save();}}catch{alert('올바른 백업 JSON 파일이 아닙니다.');}e.target.value='';};
 async function refresh(){try{const r=await fetch('data/market.json',{cache:'no-store'});if(!r.ok)throw Error();market=await r.json();try{const c=await fetch('data/distribution_schedule.json',{cache:'no-store'});if(c.ok)calendarOverrides=await c.json();}catch{}$('status').textContent=market.updated?'시세 갱신: '+market.updated:'아직 수집된 시세 없음 · GitHub Actions 실행 필요';}catch{$('status').textContent='시세 조회 실패 · 기존 기록은 유지됩니다.';}render();}
 
-let syncConfig=null,syncBusy=false;
+
+const privateHost="dividend-tracker.tkswnd9501-c23.workers.dev";
 const receiptKey=d=>[d.date,d.symbol,d.currency,d.amount].join(":");
+function hasDetails(d){return [d.gross,d.tax,d.fee].every(x=>finite(x))&&Math.abs(d.gross-d.tax-d.fee-d.amount)<.000001;}
 function mergeReceipts(records,existing,rates){
- const seen=new Set(existing.map(receiptKey)),added=[];let missing=0;
+ const seen=new Map(existing.map(d=>[receiptKey(d),d]));let added=0,updated=0,missing=0;
  for(const d of records){
- if(!d||!isoDate(d.date)||!["VOO","QQQM","SPYI","DIVO","SCHD"].includes(d.symbol)||!["USD","KRW"].includes(d.currency)||!finite(d.amount,.000001,1e10)||seen.has(receiptKey(d)))continue;
+ if(!d||!isoDate(d.date)||!["VOO","QQQM","SPYI","DIVO","SCHD"].includes(d.symbol)||!["USD","KRW"].includes(d.currency)||!finite(d.amount,.000001,1e10))continue;
+ const k=receiptKey(d),old=seen.get(k);
+ if(old){if(hasDetails(d)&&!hasDetails(old)){Object.assign(old,{gross:d.gross,tax:d.tax,fee:d.fee});updated++;}continue;}
  const day=Object.keys(rates||{}).filter(k=>k<=d.date&&finite(rates[k],.000001)).sort().pop();
  const rate=d.currency==="KRW"?1:day?rates[day]:null;if(!rate){missing++;continue;}
- added.push({date:d.date,symbol:d.symbol,amount:d.amount,currency:d.currency,fx:rate,fxDate:d.currency==="USD"?day:d.date,source:"discord",sourceId:d.id});seen.add(receiptKey(d));
- }return {added,missing};
+ const row={date:d.date,symbol:d.symbol,amount:d.amount,currency:d.currency,fx:rate,fxDate:d.currency==="USD"?day:d.date,source:"discord",sourceId:d.id};
+ if(hasDetails(d))Object.assign(row,{gross:d.gross,tax:d.tax,fee:d.fee});
+ existing.push(row);seen.set(k,row);added++;
+ }return {added,updated,missing};
 }
+let syncBusy=false;
 async function syncDiscord(){
- if(!syncConfig||syncBusy)return;syncBusy=true;const cfg=syncConfig;
- try{const r=await fetch(cfg.url+"/api/dividends",{headers:{Authorization:"Bearer "+cfg.key},cache:"no-store",credentials:"omit",redirect:"error"});if(!r.ok)throw Error("HTTP "+r.status);
- const data=await r.json();if(!Array.isArray(data.records))throw Error();if(syncConfig!==cfg)return;
- const {added,missing}=mergeReceipts(data.records,state.dividends,market.fx_daily||{});
- if(added.length){state.dividends.push(...added);save();}
- $("syncStatus").textContent="동기화 완료 · 신규 "+added.length+"건 · 환율 대기 "+missing+"건";
- }catch(e){if(syncConfig===cfg)$("syncStatus").textContent="동기화 실패 · "+(e.message||"연결 확인");}finally{syncBusy=false;}
+ if(location.hostname!==privateHost||syncBusy)return;syncBusy=true;
+ try{const r=await fetch("/api/dividends",{cache:"no-store",credentials:"same-origin"});if(r.status===401){location.assign("/login");return;}if(!r.ok)throw Error("HTTP "+r.status);
+ const data=await r.json();if(!Array.isArray(data.records))throw Error();
+ const {added,updated,missing}=mergeReceipts(data.records,state.dividends,market.fx_daily||{});
+ if(added||updated)save();
+ $("syncStatus").textContent="비공개 DB 동기화 완료 · 신규 "+added+"건 · 상세 갱신 "+updated+"건"+(missing?" · 환율 대기 "+missing+"건":"");
+ }catch{$("syncStatus").textContent="동기화 실패 · 기존 기록 유지";}finally{syncBusy=false;}
 }
-$("connectDiscord").onclick=()=>{try{const u=new URL($("syncUrl").value.trim()),key=$("syncKey").value.trim();if(u.protocol!=="https:"||!u.hostname.endsWith(".workers.dev")||u.username||u.password||u.port||u.pathname!=="/"||u.search||u.hash||key.length<32)throw Error();syncConfig={url:u.origin,key};$("syncKey").value="";$("syncStatus").textContent="연결 중";syncDiscord();}catch{$("syncStatus").textContent="HTTPS Worker 주소와 32자 이상 키를 확인하세요.";}};
-$("disconnectDiscord").onclick=()=>{syncConfig=null;$("syncStatus").textContent="연결 해제 · 기존 기록 유지";};
-setInterval(syncDiscord,60000);
+if(location.hostname===privateHost){$("privateLink").hidden=true;setInterval(syncDiscord,60000);}else{$("syncStatus").textContent="기존 브라우저 기록 · 비공개 트래커에서 자동 동기화";}
 
-setInterval(refresh,300000);$('refresh').onclick=refresh;syncFields();$('autoForm').elements.startDate.value=dateNY();render();refresh();
+
+setInterval(refresh,300000);$('refresh').onclick=refresh;syncFields();$('autoForm').elements.startDate.value=dateNY();render();refresh().then(syncDiscord);
