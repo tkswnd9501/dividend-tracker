@@ -6,6 +6,7 @@ const symbol=x=>text(x,20)&&/^[A-Z0-9.^=-]+$/.test(x);
 function validate(s){if(!s||!['holdings','cash','dividends'].every(k=>Array.isArray(s[k])&&s[k].length<=10000))throw Error('잘못된 백업');for(const k of ['fx','goal','contrib'])if(!finite(s[k]))throw Error();if(!finite(s.tax,0,100)||!finite(s.priceGrowth,-90,100)||!finite(s.divGrowth,-90,100))throw Error();for(const h of s.holdings)if(!symbol(h.symbol)||!['일반','ISA','연금'].includes(h.account)||!finite(h.qty,0.000001)||!finite(h.cost))throw Error();for(const c of s.cash)if(!text(c.name)||!finite(c.amount)||!finite(c.rate,0,100))throw Error();for(const d of s.dividends)if(!symbol(d.symbol)||!/^\d{4}-\d{2}-\d{2}$/.test(d.date)||!finite(d.amount)||!['USD','KRW'].includes(d.currency)||!finite(d.fx,d.currency==='USD'?0.000001:0))throw Error();if(s.holdings.some(h=>h.costCurrency!==undefined&&!['KRW','USD','LOCAL'].includes(h.costCurrency)))throw Error();if(s.autoBuys===undefined)s.autoBuys=[];if(!Array.isArray(s.autoBuys)||s.autoBuys.length>100||s.autoBuys.some(a=>!symbol(a.symbol)||!finite(a.amount)||!['weekday','weekly','monthly'].includes(a.period)||(a.startDate!==undefined&&!isoDate(a.startDate))))throw Error();for(const a of s.autoBuys)if(!a.startDate)a.startDate=dateNY();return s;}
 function dateNY(){const parts=Object.fromEntries(new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date()).map(x=>[x.type,x.value]));return parts.year+'-'+parts.month+'-'+parts.day;}
 function isoDate(x){return typeof x==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(x)&&Number.isFinite(Date.parse(x))&&new Date(x).toISOString().slice(0,10)===x;}
+let calendarOverrides={};
 let state=defaults(),market={tickers:{},fx:null};try{const raw=localStorage.getItem(KEY);if(raw)state=validate(JSON.parse(raw));}catch{alert('저장된 기록을 읽지 못했습니다. 기존 데이터를 덮어쓰지 않으려면 백업을 복구하세요.');}
 const money=x=>Number.isFinite(x)?Math.round(x).toLocaleString('ko-KR')+'원':'—',num=x=>Number.isFinite(x)?x.toLocaleString('ko-KR',{maximumFractionDigits:6}):'—';
 const fx=()=>state.fx||market.fx||null;
@@ -47,9 +48,16 @@ function renderEstimated(){
 function monthlyPlan(){return state.autoBuys.reduce((sum,a)=>sum+a.amount*(a.period==='weekday'?260/12:a.period==='weekly'?52/12:1),0);}
 function renderAutoBuys(){const root=$('autoBuys');root.replaceChildren();state.autoBuys.forEach((a,i)=>record(root,a.symbol+' · '+a.startDate+' 시작 · '+money(a.amount)+' / '+({weekday:'평일',weekly:'매주',monthly:'매월'}[a.period]),()=>{state.autoBuys.splice(i,1);save();}));$('planTotal').textContent='예상 월 투자 '+money(monthlyPlan())+' · 연 투자 '+money(monthlyPlan()*12)+' (평일 기준, 휴장일 미반영)';}
 function renderCalendar(){
- const root=$('calendar');root.replaceChildren();
+ const root=$('calendar');root.replaceChildren();const today=dateNY();
  for(const [ticker,m] of Object.entries(market.tickers||{}).sort(([a],[b])=>a.localeCompare(b))){
- row(root,[ticker,m.next_ex||'미제공',m.next_pay||'미제공',m.last_ex||'미제공',m.last_amount==null?'—':num(m.last_amount)+' '+m.currency]);
+ const s=calendarOverrides[ticker];const use=s&&(!m.next_ex||m.next_ex<=s.ex||m.next_ex<today);
+ const ex=use?s.ex:m.next_ex, pay=use?s.pay:m.next_pay;
+ const past=pay&&pay<today;const label=use?(s.official?'운용사 일정':'외부 자료 · 미검증'):'시장 데이터';
+ const tr=document.createElement('tr');
+ const values=[ticker,ex||'미제공',pay||'미제공',m.last_ex||'미제공',m.last_amount==null?'—':num(m.last_amount)+' '+m.currency,(past?'지급일 경과 · ':'')+label];
+ for(const v of values)tr.append(node('td',v));
+ if(use){const a=document.createElement('a');a.href=s.source;a.target='_blank';a.rel='noopener noreferrer';a.textContent=' 출처';tr.lastChild.append(a);}
+ root.append(tr);
  }
 }
 // Regular expected distribution months; not confirmed future payment dates.
@@ -73,5 +81,5 @@ form('cashForm',d=>{const c={name:d.name.trim(),amount:Number(d.amount),rate:Num
 form('divForm',d=>{const v={date:d.date,symbol:d.symbol.trim().toUpperCase(),amount:Number(d.amount),currency:d.currency,fx:d.currency==='USD'?Number(d.fx):1};if(!symbol(v.symbol)||!finite(v.amount)||!finite(v.fx,0.000001))throw Error();state.dividends.push(v);});
 $('export').onclick=()=>{const url=URL.createObjectURL(new Blob([JSON.stringify(state,null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download='dividend-backup.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};
 $('import').onchange=async e=>{try{const f=e.target.files[0];if(!f||f.size>5000000)throw Error();const next=validate(JSON.parse(await f.text()));if(confirm('현재 기록을 백업 내용으로 교체할까요?')){state=next;syncFields();save();}}catch{alert('올바른 백업 JSON 파일이 아닙니다.');}e.target.value='';};
-async function refresh(){try{const r=await fetch('data/market.json',{cache:'no-store'});if(!r.ok)throw Error();market=await r.json();$('status').textContent=market.updated?'시세 갱신: '+market.updated:'아직 수집된 시세 없음 · GitHub Actions 실행 필요';}catch{$('status').textContent='시세 조회 실패 · 기존 기록은 유지됩니다.';}render();}
+async function refresh(){try{const r=await fetch('data/market.json',{cache:'no-store'});if(!r.ok)throw Error();market=await r.json();try{const c=await fetch('data/distribution_schedule.json',{cache:'no-store'});if(c.ok)calendarOverrides=await c.json();}catch{}$('status').textContent=market.updated?'시세 갱신: '+market.updated:'아직 수집된 시세 없음 · GitHub Actions 실행 필요';}catch{$('status').textContent='시세 조회 실패 · 기존 기록은 유지됩니다.';}render();}
 setInterval(refresh,300000);$('refresh').onclick=refresh;syncFields();$('autoForm').elements.startDate.value=dateNY();render();refresh();
