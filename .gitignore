@@ -155,3 +155,18 @@ vite.config.ts.timestamp-*
 .nx/cache
 .nx/workspace-data
 .nx/migrate-runs
+
+# Cloudflare and private records
+.dev.vars
+.dev.vars.*
+.wrangler/
+*.db
+*.sqlite
+*.sqlite3
+*.sqlite-wal
+*.sqlite-shm
+backups/
+data/private/
+secrets/
+*.pem
+*.key
