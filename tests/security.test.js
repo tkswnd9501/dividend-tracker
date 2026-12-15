@@ -1,0 +1,4 @@
+import test from 'node:test';import assert from 'node:assert/strict';import worker from '../src/worker.js';import {authenticate} from '../src/auth.js';
+test('health exposes no personal data',async()=>{const r=await worker.fetch(new Request('https://example.test/api/health'),{});assert.equal(r.status,200);assert.deepEqual(await r.json(),{status:'ok'});assert.equal(r.headers.get('Cache-Control'),'no-store');});
+for(const path of ['/','/app.js','/api/portfolio'])test('fail closed '+path,async()=>{assert.equal((await worker.fetch(new Request('https://example.test'+path),{})).status,401);});
+test('forged header rejected',async()=>{assert.equal(await authenticate(new Request('https://example.test',{headers:{'Cf-Access-Jwt-Assertion':'fake.fake.fake'}}),{ACCESS_ISSUER:'https://example.cloudflareaccess.com',ACCESS_AUD:'test',ALLOWED_EMAIL:'test@example.test'}),null);});
