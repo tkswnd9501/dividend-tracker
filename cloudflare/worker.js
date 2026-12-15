@@ -34,7 +34,7 @@ async function tick(now, env) {
     const info=await ch.json();if(info.type!==0||!info.guild_id)return;
     const g=await fetch("https://discord.com/api/v10/guilds/"+encodeURIComponent(info.guild_id),{headers});if(!g.ok)throw new Error("Guild verification HTTP "+g.status);
     const owner=(await g.json()).owner_id;if(!/^\d{17,20}$/.test(owner||""))return;
-    const pending=msgs.filter(x=>!x.author?.bot&&x.author?.id===owner&&x.attachments?.some(a=>a.content_type?.startsWith("image/"))&&!(x.reactions||[]).some(y=>y.me&&["✅","❓"].includes(y.emoji?.name)));
+    const pending=msgs.filter(x=>!x.author?.bot&&x.author?.id===owner&&x.attachments?.some(a=>a.content_type?.startsWith("image/"))&&!(x.reactions||[]).some(y=>y.me&&["✅","🔎"].includes(y.emoji?.name))&&!msgs.some(y=>y.author?.bot&&y.message_reference?.message_id===x.id&&(y.content?.startsWith("[DIVIDEND-OCR v2]")||y.content?.startsWith("[DIVIDEND-OCR] {"))));
     if(pending.length) {
       // Avoid dispatching repeatedly while an OCR job is queued or running.
       const headersGH={Authorization:"Bearer "+env.GITHUB_TOKEN,Accept:"application/vnd.github+json","User-Agent":"dividend-scheduler","X-GitHub-Api-Version":"2022-11-28"};

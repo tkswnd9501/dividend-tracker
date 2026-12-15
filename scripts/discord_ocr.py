@@ -198,8 +198,9 @@ def main():
     for m in ([exact] if link else reversed(messages)):
         if m.get("author",{}).get("id")!=owner or m.get("author",{}).get("bot"):continue
         mid=m["id"]
-        if any(x.get("me") and x.get("emoji",{}).get("name") in ("✅","❓") for x in m.get("reactions",[])):continue
-        if any(x.get("author",{}).get("id")==bot and (x.get("message_reference") or {}).get("message_id")==mid and x.get("content","").startswith("[DIVIDEND-OCR]") for x in messages):continue
+        # A failed legacy attempt is eligible once under this OCR revision.
+        if any(x.get("me") and x.get("emoji",{}).get("name") in ("✅","🔎") for x in m.get("reactions",[])):continue
+        if any(x.get("author",{}).get("id")==bot and (x.get("message_reference") or {}).get("message_id")==mid and (x.get("content","").startswith("[DIVIDEND-OCR v2]") or x.get("content","").startswith("[DIVIDEND-OCR] {")) for x in messages):continue
         imgs=[a for a in m.get("attachments",[]) if (a.get("content_type") or "").split(";")[0] in ("image/png","image/jpeg","image/webp")]
         if not imgs:continue
         print("Eligible owner image message found")
@@ -219,15 +220,16 @@ def main():
                                 f.write(chunk)
                     candidate=recognize(path)
                     print("Receipt recognition accepted:",bool(candidate))
-        content="[DIVIDEND-OCR] "
+        content="[DIVIDEND-OCR v2] "
         if candidate:
             content+=json.dumps(candidate,ensure_ascii=False,separators=(",",":"))+"\nOCR 후보입니다. 날짜·종목·세후 금액을 확인하세요. 트래커 자동 저장은 아직 연결되지 않았습니다."
         else:content+="명확한 날짜, 종목, 세후 수령액 및 통화를 확인하지 못했습니다. 자동 등록하지 않습니다."
-        call("POST",base,json={"content":content,"message_reference":{"message_id":mid,"fail_if_not_exists":True},"allowed_mentions":{"parse":[],"replied_user":False},"nonce":mid,"enforce_nonce":True})
+        call("POST",base,json={"content":content,"message_reference":{"message_id":mid,"fail_if_not_exists":True},"allowed_mentions":{"parse":[],"replied_user":False},"nonce":mid+"-v2","enforce_nonce":True})
         from urllib.parse import quote
-        call("PUT",base+"/"+mid+"/reactions/"+quote("✅" if candidate else "❓")+"/@me")
+        call("PUT",base+"/"+mid+"/reactions/"+quote("✅" if candidate else "🔎")+"/@me")
         processed=True
         print("Discord reply and reaction sent; OCR candidate:",bool(candidate))
+        # Process remaining eligible images on subsequent automatic ticks.
         break
     if not processed:
         print("No new supported image: already processed or unsupported attachment type")
