@@ -1,14 +1,16 @@
 """Owner-only OCR. Never print OCR, attachment URLs, or financial data."""
 import os, re, json, subprocess, tempfile, datetime, hashlib
 from decimal import Decimal
+import unicodedata
+from PIL import Image, ImageOps
 import requests
 from urllib.parse import urlparse
 from pathlib import Path
 
 TICKERS = r"VOO|QQQM|SPYI|DIVO|SCHD"
 def parse_toss(text):
-    # Only accept the explicitly labelled gross, foreign tax and fee in a deposit receipt.
-    compact=re.sub(r"\s+", "", text)
+    text=unicodedata.normalize("NFKC",text)
+    compact=re.sub(r"\s+","",text)
     if "외화배당금입금" not in compact:return None
     symbols=set(re.findall(r"\b("+TICKERS+r")\b",text.upper()))
     dates=set(re.findall(r"(20\d{2})년(\d{1,2})월(\d{1,2})일",compact))
@@ -19,15 +21,52 @@ def parse_toss(text):
         return Decimal(matches[0])
     try:
         date=datetime.date(*map(int,next(iter(dates))))
-        gross=usd(r"총금액[（(]세전[）)]")
+        gross=usd(r"총금액\(세전\)")
         tax=usd("외국납부세금")
         fee=usd("수수료")
         net=gross-tax-fee
-        # Require the displayed net amount to agree with the calculation.
-        displayed=re.findall(r"\$\s*([0-9]+(?:\.[0-9]{1,2})?)(?![0-9.])",text.split("거래유형")[0] if "거래유형" in text else re.split(r"거래\s*유형",text)[0])
+        header=re.split(r"거래\s*유형",text,maxsplit=1)[0]
+        displayed=re.findall(r"\$\s*([0-9]+(?:\.[0-9]{1,2})?)(?![0-9.])",header)
         if len(displayed)!=1 or Decimal(displayed[0])!=net or net<=0 or date>datetime.date.today():return None
         return dict(date=date.isoformat(),symbol=next(iter(symbols)),amount=float(net),currency="USD")
     except (ValueError,ArithmeticError):return None
+
+def recognize(path):
+    # Sparse mobile receipts need different segmentation from dense paragraphs.
+    # Crop status/navigation bars, upscale small labels and retain row alignment.
+    with Image.open(path) as im:
+        if im.width*im.height>20_000_000: return None
+        im=ImageOps.exif_transpose(im).convert("L")
+        w,h=im.size
+        cropped=im.crop((0,int(h*.07),w,int(h*.82)))
+        scale=min(3,max(1,1800/cropped.width))
+        cropped=ImageOps.autocontrast(cropped.resize((int(cropped.width*scale),int(cropped.height*scale))))
+        variants=[(cropped,6),(cropped,11)]
+        candidates=[]
+        for i,(image,mode) in enumerate(variants):
+            variant=path.with_name("ocr-"+str(i)+".png")
+            image.save(variant)
+            out=subprocess.run(["tesseract",str(variant),"stdout","-l","kor+eng","--psm",str(mode)],capture_output=True,timeout=45,check=True)
+            candidate=parse(out.stdout.decode("utf-8",errors="replace"))
+            if candidate:candidates.append(candidate)
+        if candidates and all(c==candidates[0] for c in candidates):return candidates[0]
+        # OCR column labels and amounts independently by matching their vertical position.
+        # Only use a receipt with verified transaction type, date, and matching net total.
+        import csv,io
+        out=subprocess.run(["tesseract",str(path.with_name("ocr-0.png")),"stdout","-l","kor+eng","--psm","11","tsv"],capture_output=True,timeout=45,check=True)
+        rows=[]
+        for r in csv.DictReader(io.StringIO(out.stdout.decode("utf-8",errors="replace")),delimiter="\t"):
+            if r.get("text","").strip() and r.get("level")=="5":
+                rows.append((int(r["top"])+int(r["height"])/2,int(r["left"]),int(r["height"]),r["text"]))
+        lines=[]
+        for y,x,height,word in sorted(rows):
+            match=next((line for line in lines if abs(line[0]-y)<=max(5,height*.55)),None)
+            if match:match[1].append((x,word))
+            else:lines.append([y,[(x,word)]])
+        text="\n".join(" ".join(word for x,word in sorted(words)) for y,words in sorted(lines))
+        candidate=parse(text)
+        if candidates and candidate!=candidates[0]:return None
+        return candidate
 
 def parse(text):
     if '외화배당금입금' in re.sub(r'\s+', '', text):return parse_toss(text)
@@ -124,7 +163,7 @@ def main():
         candidate=None
         if len(imgs)==1 and 0<imgs[0].get("size",0)<=8_000_000:
             u=urlparse(imgs[0]["url"])
-            if u.scheme=="https" and u.hostname=="cdn.discordapp.com" and u.path.startswith("/attachments/"):
+            if u.scheme=="https" and u.hostname in ("cdn.discordapp.com","media.discordapp.net") and u.path.startswith("/attachments/"):
                 with tempfile.TemporaryDirectory() as tmp:
                     path=Path(tmp)/"image"
                     with requests.get(imgs[0]["url"],stream=True,timeout=20,allow_redirects=False) as r:
@@ -135,8 +174,8 @@ def main():
                                 size+=len(chunk)
                                 if size>8_000_000:raise ValueError()
                                 f.write(chunk)
-                    out=subprocess.run(["tesseract",str(path),"stdout","-l","kor+eng","--psm","6"],capture_output=True,timeout=45,check=True)
-                    candidate=parse(out.stdout.decode("utf-8",errors="replace"))
+                    candidate=recognize(path)
+                    print("Receipt recognition accepted:",bool(candidate))
         content="[DIVIDEND-OCR] "
         if candidate:
             content+=json.dumps(candidate,ensure_ascii=False,separators=(",",":"))+"\nOCR 후보입니다. 날짜·종목·세후 금액을 확인하세요. 트래커 자동 저장은 아직 연결되지 않았습니다."
