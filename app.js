@@ -309,4 +309,26 @@ $("portfolioResolve").onclick=async()=>{
 $("portfolioRecovery").onclick=()=>{const raw=localStorage.getItem(recoveryKey);if(!raw){alert("복구 사본이 없습니다.");return;}const url=URL.createObjectURL(new Blob([raw],{type:"application/json"}));const el=document.createElement("a");el.href=url;el.download="dividend-recovery.json";el.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};
 async function syncAll(){await syncPortfolio();if(!portfolioConflict&&!portfolioBusy){await syncDiscord();await syncPortfolio();}}
 
-setInterval(refresh,300000);setInterval(syncAll,60000);$('refresh').onclick=refresh;syncFields();$('autoForm').elements.startDate.value=dateNY();render();refresh().then(syncAll);
+
+let tossBusy=false;
+async function syncToss(){
+ if(tossBusy)return;
+ const status=$("tossStatus");let token;try{token=getSyncToken();}catch{return;}
+ if(!token){status.textContent="최초 비공개 연결 후 계좌 조회 가능";return;}
+ tossBusy=true;
+ try{
+ const r=await fetch("https://dividend-tracker.tkswnd9501-c23.workers.dev/api/toss",{headers:{Authorization:"Bearer "+token},cache:"no-store",credentials:"omit",redirect:"error"});
+ if(!r.ok)throw Error("HTTP "+r.status);
+ const d=await r.json();
+ const messages={not_configured:"토스 API 키 서버 등록 필요",TOSS_HTTP_403:"토스 API 호출 허용 환경 확인 필요 (403)",TOSS_HTTP_401:"토스 API 인증 실패 (401)",TOSS_HTTP_429:"토스 API 호출 한도 초과"};
+ status.textContent=d.status==="ok"?"토스증권 조회 완료 · "+new Date(d.updated).toLocaleString("ko-KR"):((messages[d.status]||"토스 조회 실패")+(d.updated?" · 마지막 정상 조회 "+new Date(d.updated).toLocaleString("ko-KR"):""));
+ if(Array.isArray(d.holdings)){
+ const body=$("tossHoldings");body.replaceChildren();
+ for(const x of d.holdings){const fmt=v=>num(v)+" "+x.currency;row(body,[x.account,x.symbol,x.name,num(x.qty),fmt(x.cost),fmt(x.price),fmt(x.value),fmt(x.profit),num(x.rate*100)+"%"]);}
+ }
+ }catch(e){status.textContent="토스 연결 실패 · 기존 데이터 유지";}finally{tossBusy=false;}
+}
+$("tossRefresh").onclick=syncToss;
+setInterval(syncToss,300000);
+
+setInterval(refresh,300000);setInterval(syncAll,60000);$('refresh').onclick=refresh;syncFields();$('autoForm').elements.startDate.value=dateNY();render();refresh().then(async()=>{await syncAll();await syncToss();});

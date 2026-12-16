@@ -17,11 +17,61 @@ function validate(s){if(!s||!['holdings','cash','dividends'].every(k=>Array.isAr
 function dateNY(){const parts=Object.fromEntries(new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date()).map(x=>[x.type,x.value]));return parts.year+'-'+parts.month+'-'+parts.day;}
 function isoDate(x){return typeof x==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(x)&&Number.isFinite(Date.parse(x))&&new Date(x).toISOString().slice(0,10)===x;}
 
+
+const TOSS_BASE="https://openapi.tossinvest.com";
+function tossNumber(v){if(typeof v!=="string"&&typeof v!=="number")throw Error("shape");const n=Number(v);if(!Number.isFinite(n))throw Error("shape");return n;}
+async function tossRequest(path,options){
+ const r=await fetch(TOSS_BASE+path,{...options,redirect:"error"});
+ if(!r.ok)throw Error("TOSS_HTTP_"+r.status);
+ return r.json();
+}
+async function refreshToss(env){
+ if(!env.TOSS_CLIENT_ID||!env.TOSS_CLIENT_SECRET)return {status:"not_configured"};
+ const current=await env.DB.prepare("SELECT payload,updated FROM toss_snapshot WHERE id=1").first();
+ if(current&&Date.now()-current.updated<300000)return {status:"ok",...JSON.parse(current.payload)};
+ let token;
+ const cached=await env.DB.prepare("SELECT token,expires FROM toss_auth WHERE id=1").first();
+ if(cached&&cached.expires>Date.now()+120000)token=cached.token;
+ else{
+  const d=await tossRequest("/oauth2/token",{method:"POST",headers:{"Content-Type":"application/x-www-form-urlencoded"},body:new URLSearchParams({grant_type:"client_credentials",client_id:env.TOSS_CLIENT_ID,client_secret:env.TOSS_CLIENT_SECRET})});
+  if(typeof d.access_token!=="string"||!Number.isFinite(d.expires_in)||d.expires_in<=0)throw Error("shape");
+  token=d.access_token;
+  await env.DB.prepare("INSERT INTO toss_auth VALUES(1,?,?) ON CONFLICT(id) DO UPDATE SET token=excluded.token,expires=excluded.expires").bind(token,Date.now()+d.expires_in*1000).run();
+ }
+ const headers={Authorization:"Bearer "+token};
+ const accounts=(await tossRequest("/api/v1/accounts",{headers})).result;
+ if(!Array.isArray(accounts)||accounts.length>20)throw Error("shape");
+ const holdings=[];
+ let index=0;
+ for(const account of accounts){
+  if(!Number.isSafeInteger(account.accountSeq))throw Error("shape");
+  if(index)await new Promise(r=>setTimeout(r,250));
+  const result=(await tossRequest("/api/v1/holdings",{headers:{...headers,"X-Tossinvest-Account":String(account.accountSeq)}})).result;
+  if(!Array.isArray(result?.items))throw Error("shape");
+  index++;
+  for(const item of result.items){
+   if(!symbol(item.symbol)||!["USD","KRW"].includes(item.currency))throw Error("shape");
+   holdings.push({account:index,symbol:item.symbol,name:String(item.name||item.symbol).slice(0,100),currency:item.currency,qty:tossNumber(item.quantity),cost:tossNumber(item.averagePurchasePrice),price:tossNumber(item.lastPrice),value:tossNumber(item.marketValue?.amount),profit:tossNumber(item.profitLoss?.amount),rate:tossNumber(item.profitLoss?.rate)});
+  }
+ }
+ const payload={holdings,updated:new Date().toISOString()};
+ await env.DB.prepare("INSERT INTO toss_snapshot VALUES(1,?,?) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload,updated=excluded.updated").bind(JSON.stringify(payload),Date.now()).run();
+ return {status:"ok",...payload};
+}
+async function tossSnapshot(env){
+ try{return await refreshToss(env);}catch(e){
+ const code=/^TOSS_HTTP_\d{3}$/.test(e.message)?e.message:"TOSS_UNAVAILABLE";
+ if(code==="TOSS_HTTP_401")await env.DB.prepare("DELETE FROM toss_auth WHERE id=1").run();
+ const previous=await env.DB.prepare("SELECT payload FROM toss_snapshot WHERE id=1").first();
+ return {status:code,...(previous?JSON.parse(previous.payload):{})};
+ }
+}
+
 const apiHeaders={"Access-Control-Allow-Origin":TRACKER_ORIGIN,"Access-Control-Allow-Methods":"GET, PUT, OPTIONS","Access-Control-Allow-Headers":"Authorization, Content-Type","Vary":"Origin","Cache-Control":"no-store","X-Tracker-API":"portfolio-v2","X-Content-Type-Options":"nosniff","Content-Type":"application/json"};
 function apiResponse(data,status=200){return new Response(JSON.stringify(data),{status,headers:apiHeaders});}
 async function syncApi(req,env){
  const u=new URL(req.url);
- if(!["/api/dividends","/api/portfolio"].includes(u.pathname))return new Response("Not found",{status:404});
+ if(!["/api/dividends","/api/portfolio","/api/toss"].includes(u.pathname))return new Response("Not found",{status:404});
  if(req.headers.get("Origin")!==TRACKER_ORIGIN)return apiResponse({},403);
  if(req.method==="OPTIONS")return new Response(null,{status:204,headers:apiHeaders});
  if(req.method!=="GET"&&!(u.pathname==="/api/portfolio"&&req.method==="PUT"))return apiResponse({},405);
@@ -29,6 +79,7 @@ async function syncApi(req,env){
  if(!candidate)return apiResponse({},401);
  if(!equalToken(candidate,await syncToken(env)))return apiResponse({},401);
  if(!env.DB)return apiResponse({},503);
+ if(u.pathname==="/api/toss")return apiResponse(await tossSnapshot(env));
  if(u.pathname==="/api/portfolio"){
   const current=await env.DB.prepare("SELECT revision,payload FROM portfolio WHERE id=1").first();
   if(req.method==="GET")return apiResponse(current?{revision:current.revision,state:JSON.parse(current.payload)}:{revision:0,state:null});
