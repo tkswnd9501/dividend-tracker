@@ -11,6 +11,7 @@ export default {
   async scheduled(_e, env, ctx) { ctx.waitUntil(run(env).catch((e) => console.log('run error', e.stack || e))); },
   async fetch(req, env) {
     const u = new URL(req.url);
+    if (u.pathname === '/test-ai') return new Response(JSON.stringify(await testAi(env).catch((e) => ({ error: String(e.stack || e) })), null, 1), { headers: { 'content-type': 'application/json; charset=utf-8' } });
     const out = await run(env, { diag: u.pathname !== '/run' }).catch((e) => ({ error: String(e) }));
     return new Response(JSON.stringify(out, null, 1), { headers: { 'content-type': 'application/json; charset=utf-8' } });
   },
@@ -75,6 +76,19 @@ async function run(env, { diag = false } = {}) {
   }
   if (fallback) out.fallback = await gh.dispatchOcr();
   return out;
+}
+
+// 점검용: 채널의 가장 최근 이미지로 AI 인식만 해보고 결과를 보여줌 (기록하지 않음)
+async function testAi(env) {
+  const dh = { Authorization: `Bot ${env.DISCORD_BOT_TOKEN}`, 'User-Agent': 'DiscordBot (dividend-tracker, 3.0)' };
+  const msgs = await (await fetch(`${API}/channels/${env.DISCORD_CHANNEL_ID}/messages?limit=30`, { headers: dh })).json();
+  const m = msgs.find((x) => (x.attachments || []).some((a) => /^image\//.test(a.content_type || '')));
+  if (!m) return { error: '이미지 메시지 없음' };
+  const a = m.attachments.find((x) => /^image\//.test(x.content_type || ''));
+  const tickers = await new GitHub(env).tickers();
+  const dbg = {};
+  const rec = await readImage(env, a, tickers, kst(new Date(m.timestamp)), dbg);
+  return { message: m.timestamp, tickers, raw: dbg.raw, parsed: dbg.parsed, accepted: rec };
 }
 
 // ───────── GitHub 저장소 읽기·쓰기 ─────────
@@ -145,7 +159,7 @@ If it is a foreign dividend deposit detail screen (거래유형: 외화배당금
 - gross: 총 금액(세전), tax: 외국납부세금, fee: 수수료
 If it is not such a screen, reply {"dividend":false}.`;
 
-async function readImage(env, a, tickers, mdate) {
+async function readImage(env, a, tickers, mdate, dbg = {}) {
   let url = a.proxy_url || a.url;
   if (a.width && a.width > 720) url += (url.includes('?') ? '&' : '?') + `width=720&height=${Math.round(a.height * 720 / a.width)}&format=jpeg`;
   const img = new Uint8Array(await (await fetch(url)).arrayBuffer());
@@ -157,8 +171,10 @@ async function readImage(env, a, tickers, mdate) {
     await env.AI.run(VISION, { prompt: 'agree' });  // 모델 라이선스 동의 (처음 한 번)
     res = await env.AI.run(VISION, input);
   }
-  const txt = String(res?.response ?? res?.result?.response ?? '');
+  const txt = String(res?.response ?? res?.result?.response ?? JSON.stringify(res));
+  dbg.raw = txt;
   const j = JSON.parse((txt.match(/\{[\s\S]*\}/) || ['{}'])[0]);
+  dbg.parsed = j;
   if (!j.dividend) return null;
   const ticker = String(j.ticker || '').toUpperCase();
   const net = Number(j.net), gross = j.gross == null ? null : Number(j.gross), tax = Number(j.tax || 0), fee = Number(j.fee || 0);
