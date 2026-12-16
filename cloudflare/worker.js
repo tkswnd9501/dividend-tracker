@@ -88,7 +88,8 @@ async function run(env, { diag = false } = {}) {
         if (added) { lines.push('✅ 기록: ' + label); emoji = '✅'; } else { lines.push('♻️ 이미 있음: ' + label); if (emoji === '❌') emoji = '♻️'; }
       });
     } else lines.push('❌ 배당 내역을 읽지 못했어요. 이렇게 보내주세요: `2026-12-15 SCHD 0.12 세전 0.14` (날짜·세전 생략 가능)\n자동매수 변경은 `자동매수 VOO 2000`, 목록은 `자동매수`');
-    await fetch(ch, { method: 'POST', headers: dh, body: JSON.stringify({ content: lines.join('\n'), message_reference: { message_id: m.id, fail_if_not_exists: false }, allowed_mentions: { parse: [] } }) });
+    // 휴대폰 웹훅(MacroDroid)으로 온 걸 못 읽었으면 답장 없이 ❌ 반응만 (시험 실행 등으로 채널이 지저분해지지 않게)
+    if (!(m.webhook_id && emoji === '❌')) await fetch(ch, { method: 'POST', headers: dh, body: JSON.stringify({ content: lines.join('\n'), message_reference: { message_id: m.id, fail_if_not_exists: false }, allowed_mentions: { parse: [] } }) });
     await fetch(`${ch}/${m.id}/reactions/${encodeURIComponent(emoji)}/@me`, { method: 'PUT', headers: dh });
     out.done.push(emoji);
   }
