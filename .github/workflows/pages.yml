@@ -26,11 +26,7 @@ jobs:
           ref: main
       - run: |
           mkdir site
-          cp index.html style.css app.js .nojekyll site/
-          mkdir site/data
-          cp data/market.json data/distribution_schedule.json site/data/
-          node --check app.js
-          python -m py_compile scripts/update_market.py
+          cp index.html .nojekyll site/
       - uses: actions/configure-pages@v6.0.0
       - uses: actions/upload-pages-artifact@v5.0.0
         with:
