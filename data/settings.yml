@@ -3,7 +3,7 @@
 goals:
   monthly_dividend_krw: [1000000, 3000000, 5000000]   # 월 배당 목표 (세후, 여러 개 가능)
 
-birth_year:                         # 출생 연도 (비워두면 나이 없이 연도만 표시)
+birth_year: 1995                    # 나이 표시용 (예상 도달 "2035년 (40세)")
 pension_start_age: 55               # 연금저축 수령 시작 나이
 
 withholding_pct: 15                 # 미국 배당 원천징수율
