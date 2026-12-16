@@ -8,3 +8,6 @@ crons = ["* * * * *"]
 
 [vars]
 GITHUB_REPO = "tkswnd9501/dividend-tracker"
+
+[ai]
+binding = "AI"

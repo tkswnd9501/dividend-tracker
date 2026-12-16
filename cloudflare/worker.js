@@ -1,67 +1,208 @@
-// 1분마다 디스코드 채널을 확인해서, 아직 처리 안 된 내 메시지가 있으면
-// GitHub Actions 의 "디스코드 배당 기록" 작업을 바로 실행시킵니다.
-// (GitHub 예약 실행은 1시간 가까이 늦어질 수 있어서 이 워커가 방아쇠 역할을 함)
+// 배당 트래커 디스코드 봇 (Cloudflare 워커)
+// - 1분마다(또는 /run 호출 즉시) 디스코드 채널을 확인
+// - 토스 알림 문구·직접 입력 → 바로 해석해서 GitHub 저장소 data/dividends.csv 에 기록
+// - 스크린샷 → Workers AI 로 읽고 검증되면 기록, 실패하면 GitHub Actions(OCR)로 넘김
 const DONE = ['✅', '♻️', '❌'];
 const SEEN = '👀';
+const API = 'https://discord.com/api/v10';
+const VISION = '@cf/meta/llama-3.2-11b-vision-instruct';
 
 export default {
-  async scheduled(_event, env, ctx) { ctx.waitUntil(check(env)); },
-  // 브라우저로 워커 주소를 열면 점검 결과(개수만)를 보여줌
-  async fetch(_req, env) {
-    const r = await check(env, true);
-    return new Response(JSON.stringify(r, null, 1), { headers: { 'content-type': 'application/json; charset=utf-8' } });
+  async scheduled(_e, env, ctx) { ctx.waitUntil(run(env).catch((e) => console.log('run error', e.stack || e))); },
+  async fetch(req, env) {
+    const u = new URL(req.url);
+    const out = await run(env, { diag: u.pathname !== '/run' }).catch((e) => ({ error: String(e) }));
+    return new Response(JSON.stringify(out, null, 1), { headers: { 'content-type': 'application/json; charset=utf-8' } });
   },
 };
 
 let guildOwner = null;
-async function check(env, diag = false) {
+const kst = (d = new Date()) => new Date(d.getTime() + 9 * 3600e3).toISOString().slice(0, 10);
+
+async function run(env, { diag = false } = {}) {
   const out = {};
-  const dh = { Authorization: `Bot ${env.DISCORD_BOT_TOKEN}`, 'User-Agent': 'DiscordBot (dividend-tracker, 2.0)' };
-  const ch = `https://discord.com/api/v10/channels/${env.DISCORD_CHANNEL_ID}/messages`;
+  const dh = { Authorization: `Bot ${env.DISCORD_BOT_TOKEN}`, 'User-Agent': 'DiscordBot (dividend-tracker, 3.0)', 'Content-Type': 'application/json' };
+  const ch = `${API}/channels/${env.DISCORD_CHANNEL_ID}/messages`;
   if (!guildOwner) {
-    const c = await fetch(`https://discord.com/api/v10/channels/${env.DISCORD_CHANNEL_ID}`, { headers: dh });
-    out.channel = c.status;
-    if (c.ok) {
-      const gid = (await c.json()).guild_id;
-      if (gid) { const g = await fetch(`https://discord.com/api/v10/guilds/${gid}`, { headers: dh }); if (g.ok) guildOwner = (await g.json()).owner_id; }
-    }
+    const c = await fetch(`${API}/channels/${env.DISCORD_CHANNEL_ID}`, { headers: dh });
+    if (c.ok) { const gid = (await c.json()).guild_id; if (gid) { const g = await fetch(`${API}/guilds/${gid}`, { headers: dh }); if (g.ok) guildOwner = (await g.json()).owner_id; } }
   }
   const owners = new Set([env.DISCORD_OWNER_ID, guildOwner].filter(Boolean));
-  out.ownerIdMatchesServerOwner = guildOwner ? guildOwner === env.DISCORD_OWNER_ID : null;
   const r = await fetch(`${ch}?limit=20`, { headers: dh });
   out.discordRead = r.status;
-  if (!r.ok) { console.log('discord read failed', r.status); return out; }
+  if (!r.ok) return out;
   const cutoff = Date.now() - 2 * 864e5;
-  const msgs = await r.json();
-  out.messages = msgs.length;
-  out.mine = msgs.filter((m) => (owners.has(m.author?.id) && !m.author?.bot) || m.webhook_id).length;
-  const pending = msgs.filter((m) =>
+  const pending = (await r.json()).filter((m) =>
     ((owners.has(m.author?.id) && !m.author?.bot) || m.webhook_id) &&
     new Date(m.timestamp).getTime() > cutoff &&
     ((m.attachments || []).length || (m.content || '').trim()) &&
-    !(m.reactions || []).some((x) => x.me && DONE.includes(x.emoji?.name)));
+    !(m.reactions || []).some((x) => x.me && DONE.includes(x.emoji?.name))).reverse();
   out.pending = pending.length;
-  if (!pending.length) return out;
+  if (!pending.length || diag) return out;
 
-  // 받았다는 표시 👀
-  for (const m of pending) {
-    if (!(m.reactions || []).some((x) => x.me && x.emoji?.name === SEEN)) {
-      await fetch(`${ch}/${m.id}/reactions/${encodeURIComponent(SEEN)}/@me`, { method: 'PUT', headers: dh });
+  const gh = new GitHub(env);
+  const tickers = await gh.tickers();
+  let fallback = false;
+  out.done = [];
+  for (const m of pending.slice(0, 5)) {
+    const seen = (m.reactions || []).some((x) => x.me && x.emoji?.name === SEEN);
+    if (!seen) await fetch(`${ch}/${m.id}/reactions/${encodeURIComponent(SEEN)}/@me`, { method: 'PUT', headers: dh });
+    const mdate = kst(new Date(m.timestamp));
+    const imgs = (m.attachments || []).filter((a) => /^image\/(png|jpe?g|webp)/.test(a.content_type || ''));
+    let recs = [];
+    if (imgs.length) {
+      // 이미 한 번 시도했는데(👀 후 2분 넘게) 남아 있으면 AI 는 건너뛰고 Actions OCR 로
+      if (seen && Date.now() - new Date(m.timestamp).getTime() > 2 * 60e3) { fallback = true; continue; }
+      for (const a of imgs.slice(0, 3)) {
+        const rec = await readImage(env, a, tickers, mdate).catch((e) => { console.log('vision', e); return null; });
+        if (rec) recs.push(rec);
+      }
+      if (!recs.length) { fallback = true; continue; }   // Actions OCR 가 이어서 처리
+    } else {
+      recs = m.content.split(/\n\s*\n/).map((c) => parseText(c, mdate, tickers)).filter(Boolean);
     }
+    const lines = []; let emoji = '❌';
+    if (recs.length) {
+      const res = await gh.addDividends(recs);
+      res.forEach(({ rec, added }) => {
+        const label = `${rec.date} ${rec.ticker} ` + (rec.currency === 'USD' ? `$${rec.amount}` : `${Number(rec.amount).toLocaleString('ko-KR')}원`) + (rec.gross ? ` (세전 $${rec.gross})` : '');
+        if (added) { lines.push('✅ 기록: ' + label); emoji = '✅'; } else { lines.push('♻️ 이미 있음: ' + label); if (emoji === '❌') emoji = '♻️'; }
+      });
+    } else lines.push('❌ 배당 내역을 읽지 못했어요. 이렇게 보내주세요: `2026-12-15 SCHD 0.12 세전 0.14` (날짜·세전 생략 가능)');
+    await fetch(ch, { method: 'POST', headers: dh, body: JSON.stringify({ content: lines.join('\n'), message_reference: { message_id: m.id, fail_if_not_exists: false }, allowed_mentions: { parse: [] } }) });
+    await fetch(`${ch}/${m.id}/reactions/${encodeURIComponent(emoji)}/@me`, { method: 'PUT', headers: dh });
+    out.done.push(emoji);
   }
-
-  const gh = { Authorization: `Bearer ${env.GH_DISPATCH_TOKEN}`, Accept: 'application/vnd.github+json',
-    'X-GitHub-Api-Version': '2022-11-28', 'User-Agent': 'dividend-tracker-worker' };
-  const wf = `https://api.github.com/repos/${env.GITHUB_REPO}/actions/workflows/discord.yml`;
-  // 이미 돌고 있거나 3분 안에 실행했으면 기다림 (같은 메시지로 계속 실행하지 않도록)
-  const last = await fetch(`${wf}/runs?per_page=1`, { headers: gh });
-  if (last.ok) {
-    const run = (await last.json()).workflow_runs?.[0];
-    if (run && (run.status !== 'completed' || Date.now() - new Date(run.created_at).getTime() < 3 * 60e3)) { out.waiting = run.status; return out; }
-  } else out.githubRead = last.status;
-  if (diag) { out.note = 'pending 메시지가 있어 1분 안에 자동 실행됩니다'; return out; }
-  const d = await fetch(`${wf}/dispatches`, { method: 'POST', headers: gh, body: JSON.stringify({ ref: 'main' }) });
-  out.dispatch = d.status;
-  console.log('dispatch', d.status, 'pending', pending.length);
+  if (fallback) out.fallback = await gh.dispatchOcr();
   return out;
 }
+
+// ───────── GitHub 저장소 읽기·쓰기 ─────────
+class GitHub {
+  constructor(env) {
+    this.repo = env.GITHUB_REPO;
+    this.h = { Authorization: `Bearer ${env.GH_DISPATCH_TOKEN}`, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28', 'User-Agent': 'dividend-tracker-worker' };
+  }
+  async get(path) {
+    const r = await fetch(`https://api.github.com/repos/${this.repo}/contents/${path}?ref=main`, { headers: this.h });
+    if (!r.ok) return null;
+    const j = await r.json();
+    const bin = atob(j.content.replace(/\n/g, ''));
+    return { sha: j.sha, text: new TextDecoder().decode(Uint8Array.from(bin, (c) => c.charCodeAt(0))) };
+  }
+  async put(path, text, sha, message) {
+    const bytes = new TextEncoder().encode(text); let bin = '';
+    for (let i = 0; i < bytes.length; i += 8192) bin += String.fromCharCode(...bytes.subarray(i, i + 8192));
+    return fetch(`https://api.github.com/repos/${this.repo}/contents/${path}`, { method: 'PUT', headers: this.h,
+      body: JSON.stringify({ message, content: btoa(bin), sha, branch: 'main' }) });
+  }
+  async tickers() {
+    const set = new Set();
+    for (const f of ['data/holdings.yml', 'data/accounts.yml']) {
+      const d = await this.get(f);
+      for (const m of (d?.text || '').matchAll(/ticker:\s*["']?([A-Za-z0-9.]+)/g)) set.add(m[1].toUpperCase().split('.')[0]);
+    }
+    return [...set].sort((a, b) => b.length - a.length);
+  }
+  async addDividends(recs) {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const f = await this.get('data/dividends.csv');
+      const lines = (f?.text || 'date,ticker,amount,currency,gross,reinvest_ticker,reinvest_qty,reinvest_price_usd,memo\n').trimEnd().split('\n');
+      const head = lines.shift();
+      const rows = lines.map((l) => l.split(','));
+      const res = recs.map((rec) => {
+        const dup = rows.some((c) => c[0] === rec.date && (c[1] || '').toUpperCase() === rec.ticker && Number(c[2]) === Number(rec.amount));
+        if (!dup) rows.push([rec.date, rec.ticker, rec.amount, rec.currency, rec.gross || '', '', '', '', '디스코드 자동 기록']);
+        return { rec, added: !dup };
+      });
+      if (!res.some((x) => x.added)) return res;
+      rows.sort((a, b) => a[0].localeCompare(b[0]));
+      const r = await this.put('data/dividends.csv', [head, ...rows.map((c) => c.join(','))].join('\n') + '\n', f?.sha, '디스코드 배당 기록');
+      if (r.ok) return res;
+      if (r.status !== 409) throw new Error('GitHub 저장 실패 ' + r.status);
+    }
+    throw new Error('GitHub 저장 충돌');
+  }
+  async dispatchOcr() {
+    const wf = `https://api.github.com/repos/${this.repo}/actions/workflows/discord.yml`;
+    const last = await fetch(`${wf}/runs?per_page=1`, { headers: this.h });
+    if (last.ok) {
+      const run = (await last.json()).workflow_runs?.[0];
+      if (run && (run.status !== 'completed' || Date.now() - new Date(run.created_at).getTime() < 3 * 60e3)) return 'waiting';
+    }
+    const d = await fetch(`${wf}/dispatches`, { method: 'POST', headers: this.h, body: JSON.stringify({ ref: 'main' }) });
+    return d.status;
+  }
+}
+
+// ───────── 스크린샷 읽기 (Workers AI) ─────────
+const PROMPT = `This is a screenshot of the Korean brokerage app Toss (토스증권).
+If it is a foreign dividend deposit detail screen (거래유형: 외화배당금입금), reply with ONLY this JSON and nothing else:
+{"dividend":true,"ticker":"SCHD","date":"YYYY-MM-DD","net":0.12,"gross":0.14,"tax":0.02,"fee":0}
+- ticker: the US ticker shown at the top
+- net: the big dollar amount at the top
+- date: 입금일시
+- gross: 총 금액(세전), tax: 외국납부세금, fee: 수수료
+If it is not such a screen, reply {"dividend":false}.`;
+
+async function readImage(env, a, tickers, mdate) {
+  let url = a.proxy_url || a.url;
+  if (a.width && a.width > 720) url += (url.includes('?') ? '&' : '?') + `width=720&height=${Math.round(a.height * 720 / a.width)}&format=jpeg`;
+  const img = new Uint8Array(await (await fetch(url)).arrayBuffer());
+  const input = { messages: [{ role: 'user', content: PROMPT }], image: Array.from(img), max_tokens: 200, temperature: 0 };
+  let res;
+  try { res = await env.AI.run(VISION, input); }
+  catch (e) {
+    if (!/agree/i.test(String(e))) throw e;
+    await env.AI.run(VISION, { prompt: 'agree' });  // 모델 라이선스 동의 (처음 한 번)
+    res = await env.AI.run(VISION, input);
+  }
+  const txt = String(res?.response ?? res?.result?.response ?? '');
+  const j = JSON.parse((txt.match(/\{[\s\S]*\}/) || ['{}'])[0]);
+  if (!j.dividend) return null;
+  const ticker = String(j.ticker || '').toUpperCase();
+  const net = Number(j.net), gross = j.gross == null ? null : Number(j.gross), tax = Number(j.tax || 0), fee = Number(j.fee || 0);
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(j.date || '') ? j.date : null;
+  // 검증: 아는 종목, 날짜, 세전-세금-수수료 = 세후
+  if (!tickers.includes(ticker) || !date || date > mdate || !(net > 0)) return null;
+  if (gross == null || Math.abs(gross - tax - fee - net) > 0.011) return null;
+  return { date, ticker, amount: String(net), currency: 'USD', gross: String(gross) };
+}
+
+// ───────── 문구 해석 (scripts/discord_ingest.py 의 parse_text 와 같은 규칙) ─────────
+function parseText(raw, today, tickers) {
+  const text = (raw || '').normalize('NFKC').trim();
+  if (!text || !tickers.length) return null;
+  const compact = text.replace(/\s+/g, '');
+  const tkRe = new RegExp(`\\b(${tickers.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})\\b`, 'g');
+  const syms = [...new Set([...text.toUpperCase().matchAll(tkRe)].map((m) => m[1]))];
+  if (syms.length !== 1) return null;
+  const sym = syms[0];
+  let date = null, m;
+  if ((m = compact.match(/(20\d{2})년(\d{1,2})월(\d{1,2})일/) || text.match(/(20\d{2})[./-](\d{1,2})[./-](\d{1,2})/))) date = ymd(+m[1], +m[2], +m[3]);
+  else if ((m = compact.match(/(\d{1,2})월(\d{1,2})일/) || text.match(/(?<![\d.])(\d{1,2})\/(\d{1,2})(?![\d/])/))) {
+    const y = +today.slice(0, 4); date = ymd(y, +m[1], +m[2]); if (date > today) date = ymd(y - 1, +m[1], +m[2]);
+  }
+  date = date || today;
+  const num = (s) => (s == null ? null : Number(s.replace(/,/g, '')));
+  const labeled = (lab) => { const r = compact.match(new RegExp(lab + '[:：]?\\$?([0-9][0-9,]*(?:\\.[0-9]+)?)')); return r ? num(r[1]) : null; };
+  let gross = labeled('총금액\\(?세전\\)?'); const tax = labeled('외국납부세금'), fee = labeled('수수료');
+  if (gross == null) gross = labeled('세전');
+  let net = labeled('(?:세후|실수령액|입금액|실입금액)');
+  const currency = /[0-9]원/.test(compact) && !compact.includes('$') ? 'KRW' : 'USD';
+  if (net == null && gross != null && tax != null) net = Math.round((gross - tax - (fee || 0)) * 1e6) / 1e6;
+  if (net == null) {
+    let c = compact;
+    for (const lab of ['총금액\\(?세전\\)?', '세전', '외국납부세금', '수수료']) c = c.replace(new RegExp(lab + '[:：]?\\$?[0-9][0-9,]*(?:\\.[0-9]+)?', 'g'), '');
+    c = c.replace(/20\d{2}[년./-]\d{1,2}[월./-]\d{1,2}일?|\d{1,2}월\d{1,2}일|\d{1,2}:\d{2}/g, '');
+    const d = [...c.matchAll(/\$([0-9][0-9,]*(?:\.[0-9]+)?)/g)].map((x) => x[1]);
+    const any = d.length ? d : [...c.split(sym).join(' ').matchAll(/(?<![0-9A-Za-z])([0-9][0-9,]*(?:\.[0-9]+)?)(?:원|달러|USD)?/g)].map((x) => x[1]);
+    if (!any.length) return null;
+    net = num(any[0]);
+  }
+  const word = /배당|분배/.test(compact);
+  const manual = /^(?:20\d{2}-\d{1,2}-\d{1,2}\s+)?[A-Za-z0-9.]+\s+\$?[0-9.,]+(?:\s*(?:원|USD|달러))?(?:\s+세전\s*\$?[0-9.,]+)?$/.test(text);
+  if (!(word || manual) || !(net > 0) || net > 1e9 || date > today) return null;
+  return { date, ticker: sym, amount: String(net), currency, gross: gross != null ? String(gross) : '' };
+}
+function ymd(y, mo, d) { return `${y}-${String(mo).padStart(2, '0')}-${String(d).padStart(2, '0')}`; }
