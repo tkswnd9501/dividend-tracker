@@ -20,6 +20,10 @@ projection:
   custom_price_growth_pct: 5
   dividend_growth_cap_pct: 10       # 종목별 배당성장률 기본값 상한
   pv_inflation_pct: 2.5             # 목표 '현재가치 기준' 계산용 물가
+  pension_monthly_krw: 0            # 연금저축 월 납입
+  isa_monthly_krw: 0                # ISA (서민형) 월 납입
+  convert_accounts: true            # 계좌 잔고를 배당 ETF 로 전환한 것으로 계산
+  convert_yield_pct: 3.0            # 전환 시 분배율 %
 
 # 토스 주식 모으기 (매일 자동 소수점 매수)
 # 미국 거래일마다 amount_krw 만큼 그날 시가·환율로 샀다고 보고 수량을 자동으로 더합니다(추정치).

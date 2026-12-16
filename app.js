@@ -473,6 +473,8 @@ function projState() {
     mode: saved.mode ?? (p.price_growth_mode || 'same'), custom: saved.custom ?? (p.custom_price_growth_pct ?? 5),
     monthly: saved.monthly ?? (p.monthly_contribution_krw ?? 0), ticker: saved.ticker ?? (p.contribution_ticker || 'SCHD'),
     growth: saved.growth || {}, years: p.years || 40, cap: p.dividend_growth_cap_pct ?? 10,
+    pension: saved.pension ?? (p.pension_monthly_krw ?? 0), isa: saved.isa ?? (p.isa_monthly_krw ?? 0),
+    convert: saved.convert ?? (p.convert_accounts ?? true), convYield: saved.convYield ?? (p.convert_yield_pct ?? 3.0),
   };
 }
 function setupProjection(C) {
@@ -481,12 +483,13 @@ function setupProjection(C) {
   const tickers = [...new Set([...C.all.map((x) => x.ticker), st.ticker])];
   $('#pTicker').innerHTML = tickers.map((t) => `<option ${t === st.ticker ? 'selected' : ''}>${esc(t)}</option>`).join('');
   $('#pFx').value = st.fx; $('#pWht').value = st.wht; $('#pMode').value = st.mode; $('#pCustom').value = st.custom; $('#pMonthly').value = st.monthly;
+  $('#pPension').value = st.pension; $('#pIsa').value = st.isa; $('#pConvert').checked = !!st.convert; $('#pConvYield').value = st.convYield;
   $('#growthInputs').innerHTML = tickers.filter((t) => tinfo(t)?.ttm_dps).map((t) => {
     const c = tinfo(t)?.div_cagr_5y; const def = c == null ? 5 : Math.min(st.cap, Math.round(c * 1000) / 10);
-    return `<label>${esc(t)} <small>${c == null ? '기록 부족→5%' : '5년 ' + (c * 100).toFixed(1) + '%'}</small><input type="number" step="0.1" data-g="${esc(t)}" value="${st.growth[t] ?? def}"></label>`;
+    return `<label title="${c == null ? '기록 부족→5%' : '최근 5년 ' + (c * 100).toFixed(1) + '%'}">${esc(t)}<input type="number" step="0.1" data-g="${esc(t)}" value="${st.growth[t] ?? def}"></label>`;
   }).join('') || '<div class="muted">시세 업데이트 후 표시됩니다.</div>';
   if (!projReady) {
-    document.querySelectorAll('#pFx,#pWht,#pMode,#pCustom,#pMonthly,#pTicker').forEach((el) => el.addEventListener('input', saveProj));
+    document.querySelectorAll('#pFx,#pWht,#pMode,#pCustom,#pMonthly,#pTicker,#pPension,#pIsa,#pConvert,#pConvYield').forEach((el) => el.addEventListener('input', saveProj));
     $('#growthInputs').addEventListener('input', saveProj);
     projReady = true;
   }
@@ -495,7 +498,8 @@ function setupProjection(C) {
 function saveProj() {
   const growth = {}; document.querySelectorAll('[data-g]').forEach((el) => { growth[el.dataset.g] = +el.value; });
   localStorage.setItem(PROJ_KEY, JSON.stringify({ fx: +$('#pFx').value, wht: +$('#pWht').value, mode: $('#pMode').value,
-    custom: +$('#pCustom').value, monthly: +$('#pMonthly').value, ticker: $('#pTicker').value, growth }));
+    custom: +$('#pCustom').value, monthly: +$('#pMonthly').value, ticker: $('#pTicker').value, growth,
+    pension: +$('#pPension').value, isa: +$('#pIsa').value, convert: $('#pConvert').checked, convYield: +$('#pConvYield').value }));
   runProjection();
 }
 // 예측 입력값: 화면 입력(있으면) → 저장값 → settings.yml 순
@@ -507,7 +511,8 @@ function projParams(fromDom = false) {
     return (el ? +el.value : (st.growth[t] ?? defGrowth(t, st.cap))) / 100;
   };
   if (fromDom) Object.assign(st, { fx: +$('#pFx').value || fx() || 0, wht: +$('#pWht').value || 0, mode: $('#pMode').value,
-    custom: +$('#pCustom').value || 0, monthly: +$('#pMonthly').value || 0, ticker: $('#pTicker').value });
+    custom: +$('#pCustom').value || 0, monthly: +$('#pMonthly').value || 0, ticker: $('#pTicker').value,
+    pension: +$('#pPension').value || 0, isa: +$('#pIsa').value || 0, convert: $('#pConvert').checked, convYield: +$('#pConvYield').value || 0 });
   st.growthOf = g;
   return st;
 }
@@ -516,12 +521,21 @@ function pensionTax(age, annual) { return annual > 15000000 ? 0.165 : age >= 80 
 function simulate(st) {
   const C = S.C, Y0 = +todayStr().slice(0, 4), birth = +set().birth_year || null, penAge = +set().pension_start_age || 55;
   const tax = (st.wht || 0) / 100, contrib = (st.monthly || 0) * 12, cT = st.ticker;
-  const pos = C.all.map((x) => {
+  const pos = C.us.map((x) => {
     const t = x.t || {};
-    const kind = x.account === 'ISA' ? 'isa' : x.account ? 'pension' : 'us';
-    return { ticker: x.ticker, kind, V: x.price != null ? x.shares * x.price * (x.usd ? st.fx : 1) : 0,
-      y: x.price ? (t.ttm_dps || 0) / x.price : 0, tax: kind === 'us' && x.usd ? tax : 0, gd: st.growthOf(x.ticker) };
+    return { ticker: x.ticker, kind: 'us', V: x.price != null ? x.shares * x.price * (x.usd ? st.fx : 1) : 0,
+      y: x.price ? (t.ttm_dps || 0) / x.price : 0, tax: x.usd ? tax : 0, gd: st.growthOf(x.ticker) };
   });
+  // 연금저축 · ISA: 계좌별로 하나로 묶고 월 납입을 더함. 전환 체크 시 잔고 전체를 분배율 N% 배당 ETF 로 계산
+  const pool = (kind, acc, monthly) => {
+    const rows = C.acc.filter((x) => acc === 'ISA' ? x.account === 'ISA' : x.account !== 'ISA');
+    const V = rows.reduce((a, x) => a + (x.value || 0), 0);
+    const yw = V ? rows.reduce((a, x) => a + (x.value || 0) * ((x.yieldPct || 0) / 100), 0) / V : 0;
+    const gw = V ? rows.reduce((a, x) => a + (x.value || 0) * st.growthOf(x.ticker), 0) / V : st.growthOf(cT);
+    if (!V && !monthly) return null;
+    return { ticker: kind, kind, V, y: st.convert || !V ? (st.convYield || 0) / 100 : yw, tax: 0, gd: gw, add: monthly * 12 };
+  };
+  [pool('pension', '연금저축', st.pension || 0), pool('isa', 'ISA', st.isa || 0)].filter(Boolean).forEach((p) => pos.push(p));
   if (!pos.some((p) => p.ticker === cT && p.kind === 'us')) {
     const t = tinfo(cT) || {};
     pos.push({ ticker: cT, kind: 'us', V: 0, y: t.price ? (t.ttm_dps || 0) / t.price : 0, tax: (t.currency || 'USD') === 'USD' ? tax : 0, gd: st.growthOf(cT) });
@@ -542,12 +556,16 @@ function simulate(st) {
   for (let y = 1; y <= st.years; y++) {
     const r = { y, year: Y0 + y, age: birth ? Y0 + y - birth : null, usGross: 0, usNet: 0, isa: 0, pension: 0 };
     pos.forEach((p) => {
-      const gross = p.V * p.y, d = gross * (1 - p.tax);
-      if (p.kind === 'us') { r.usGross += gross; r.usNet += d; } else r[p.kind] += gross;
-      p.V = p.V * (1 + gp(p)) + d + (p === target ? contrib : 0) + (p.kind === 'us' ? (autoYear[p.ticker] || 0) : 0);   // 전액 재투자
+      const d = p.V * p.y * (1 - p.tax);   // 올해 받은 배당 → 전액 재투자
+      p.V = p.V * (1 + gp(p)) + d + (p === target ? contrib : 0) + (p.kind === 'us' ? (autoYear[p.ticker] || 0) : 0) + (p.add || 0);
       p.y = p.y * (1 + p.gd) / (1 + gp(p));
     });
-    paidIn += contrib + autoTotal;
+    // 그 해 말 기준 연간 배당 수준
+    pos.forEach((p) => {
+      const gross = p.V * p.y;
+      if (p.kind === 'us') { r.usGross += gross; r.usNet += gross * (1 - p.tax); } else r[p.kind] += gross;
+    });
+    paidIn += contrib + autoTotal + ((st.pension || 0) + (st.isa || 0)) * 12;
     const penOk = r.age == null || r.age >= penAge;
     r.usable = r.usNet + r.isa * (1 - 0.099) + (penOk ? r.pension * (1 - pensionTax(r.age || penAge, r.pension)) : 0);
     r.monthly = r.usable / 12; r.total = pos.reduce((a, p) => a + p.V, 0); r.principal = paidIn;
@@ -559,22 +577,33 @@ function runProjection() {
   const st = projParams(true);
   $('#pCustomWrap').style.display = st.mode === 'custom' ? '' : 'none';
   const sim = simulate(st);
-  const labels = sim.map((r) => r.year + (r.age ? ` (${r.age}세)` : ''));
+  const Y0 = +todayStr().slice(0, 4), birth = +set().birth_year || null, penAge = +set().pension_start_age || 55;
+  const ageOf = (y) => birth ? ` (${y - birth}세)` : '';
+  const cur = currentUsableMonthly(S.C);
+  // 표: 현재, 1·3·5·10·20·30년 후
+  const rows = [{ label: '현재', year: Y0, monthly: cur, total: S.C.stocks }]
+    .concat([1, 3, 5, 10, 20, 30].filter((y) => y <= sim.length).map((y) => ({ label: `${y}년 후`, year: sim[y - 1].year, monthly: sim[y - 1].monthly, total: sim[y - 1].total })));
+  $('#projTable').innerHTML = `<table class="proj-table"><thead><tr><th>시점</th><th>월 배당 (세후)</th><th>연 배당 (세후)</th><th>총 평가액</th></tr></thead><tbody>${rows.map((r) =>
+    `<tr><td>${r.label} <small class="muted">${r.year}년${ageOf(r.year)}</small></td><td><b>${wonSign(r.monthly)}</b></td><td>${wonSign(r.monthly * 12)}</td><td>${wonSign(r.total)}</td></tr>`).join('')}</tbody></table>`;
+  $('#projNote').textContent = `미국주식 + 연금저축 + ISA 합계 · 연금저축은 ${penAge}세${birth ? `(${birth + penAge}년)` : ''}부터 합계에 포함` +
+    ((set().auto_buys || []).some((x) => !x.end) ? ' · 매일 자동 매수(settings.yml auto_buys, 1년 252 거래일) 포함' : '');
+  // 차트: 연도별 월 배당 막대 + 목표선
+  const labels = [String(Y0), ...sim.map((r) => String(r.year))];
+  const data = [Math.round(cur), ...sim.map((r) => Math.round(r.monthly))];
+  const goals = [].concat((set().goals || {}).monthly_dividend_krw || []).map(Number).filter(Boolean);
+  const dash = ['#adb5bd', '#868e96', '#495057'];
   if (charts.chProjection) charts.chProjection.destroy();
   charts.chProjection = new Chart($('#chProjection'), {
     data: { labels, datasets: [
-      { type: 'line', label: '총 평가액', data: sim.map((r) => Math.round(r.total)), borderColor: '#3182f6', backgroundColor: 'rgba(49,130,246,.08)', fill: true, pointRadius: 0, tension: .2, yAxisID: 'y' },
-      { type: 'line', label: '투자 원금', data: sim.map((r) => Math.round(r.principal)), borderColor: '#adb5bd', borderDash: [4, 4], pointRadius: 0, yAxisID: 'y' },
-      { type: 'bar', label: '월 배당(세후)', data: sim.map((r) => Math.round(r.monthly)), backgroundColor: 'rgba(18,184,134,.55)', yAxisID: 'y2' },
+      { type: 'bar', label: '월 배당 (세후)', data, backgroundColor: '#2563eb', borderRadius: 2, order: 2 },
+      ...goals.map((g, i) => ({ type: 'line', label: `목표 ${g % 10000 === 0 ? (g / 10000).toLocaleString('ko-KR') + '만' : won(g)}`, data: labels.map(() => g),
+        borderColor: dash[i % dash.length], borderDash: [5, 4], borderWidth: 1.5, pointRadius: 0, fill: false, order: 1 })),
     ] },
     options: { responsive: true, maintainAspectRatio: false, interaction: { mode: 'index', intersect: false },
-      plugins: { legend: { labels: { boxWidth: 12, font: { size: 11 } } }, tooltip: { callbacks: { label: (c) => `${c.dataset.label}: ${big(c.parsed.y)}` } } },
-      scales: { x: { grid: { display: false } }, y: { ticks: { callback: (v) => big(v).replace('원', '') } },
-        y2: { position: 'right', grid: { display: false }, beginAtZero: true, ticks: { callback: (v) => big(v).replace('원', '') } } } },
+      plugins: { legend: { labels: { boxWidth: 14, font: { size: 11 }, sort: (a, b) => a.datasetIndex - b.datasetIndex } }, tooltip: { callbacks: { label: (c) => `${c.dataset.label}: ${wonSign(c.parsed.y)}` } } },
+      scales: { x: { grid: { display: false }, ticks: { maxRotation: 60, minRotation: 45, font: { size: 10 } } },
+        y: { beginAtZero: true, ticks: { callback: (v) => (v / 10000).toLocaleString('ko-KR') + '만' } } } },
   });
-  const pick = [5, 10, 20, 30, 40].filter((y) => y <= sim.length);
-  $('#projTable').innerHTML = `<table><thead><tr><th>기간</th><th>투자 원금</th><th>총 평가액</th><th>월 배당(세후)</th></tr></thead><tbody>${pick.map((y) => { const r = sim[y - 1];
-    return `<tr><td>${y}년 후<br><small class="muted">${r.year}${r.age ? ' · ' + r.age + '세' : ''}</small></td><td>${big(r.principal)}</td><td>${big(r.total)}</td><td>${won(r.monthly)}</td></tr>`; }).join('')}</tbody></table>`;
   renderGoals(S.C, sim); renderTax(S.C, sim);
 }
 

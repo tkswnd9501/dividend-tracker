@@ -110,7 +110,7 @@
 
   <section class="card">
     <h2>재투자 복리 예측 <span class="h-sub">미국주식 + 연금저축 + ISA, <span id="projYearsLabel">40</span>년</span></h2>
-    <div class="form-grid">
+    <div class="form-grid proj">
       <label>환율 <input type="number" id="pFx" step="1"></label>
       <label>원천징수율 % <input type="number" id="pWht" step="0.1"></label>
       <label>주가 상승률
@@ -121,16 +121,18 @@
         </select>
       </label>
       <label id="pCustomWrap">주가 상승률 % <input type="number" id="pCustom" step="0.1"></label>
-      <label>매일 자동 매수 외 월 추가 납입(원) <input type="number" id="pMonthly" step="10000"></label>
+      <label>미국주식 월 추가 납입(원) <input type="number" id="pMonthly" step="10000"></label>
       <label>납입 종목 <select id="pTicker"></select></label>
+      <label>연금저축 월 납입(원) <input type="number" id="pPension" step="10000"></label>
+      <label>ISA (서민형) 월 납입(원) <input type="number" id="pIsa" step="10000"></label>
+      <label class="chk"><input type="checkbox" id="pConvert">계좌 잔고를 배당 ETF로 전환한 것으로 계산</label>
+      <label>전환 시 분배율 % <input type="number" id="pConvYield" step="0.1"></label>
     </div>
-    <details class="growth">
-      <summary>종목별 연 배당성장률 (기본값: 최근 5년 CAGR, 상한 <span id="capLabel">10</span>%)</summary>
-      <div id="growthInputs" class="form-grid"></div>
-    </details>
-    <p class="note">🔁 매일 자동 매수(settings.yml 의 auto_buys, 1년 252 거래일 기준)는 자동으로 포함돼요.</p>
-    <div class="chart-wrap tall"><canvas id="chProjection"></canvas></div>
+    <div class="growth-head">종목별 연 배당성장률 (기본값: 최근 5년 CAGR, 상한 <span id="capLabel">10</span>%)</div>
+    <div id="growthInputs" class="form-grid growth-grid"></div>
     <div id="projTable" class="table-wrap"></div>
+    <p class="note" id="projNote"></p>
+    <div class="chart-wrap tall"><canvas id="chProjection"></canvas></div>
   </section>
 
   <section class="card">
