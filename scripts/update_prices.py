@@ -17,7 +17,8 @@ import yfinance as yf
 ROOT = Path(__file__).resolve().parent.parent
 DATA = ROOT / "data"
 KST = dt.timezone(dt.timedelta(hours=9))
-PAY_LAG_DAYS = 5  # 배당락일 → 국내 증권사 입금까지 대략적인 차이
+PAY_LAG_DAYS = 5
+BUY_RATE = 0.991  # 토스 주식 모으기: 1,000원 주문 → 약 991원 매수 (환전 등)  # 배당락일 → 국내 증권사 입금까지 대략적인 차이
 
 
 def load_yaml(name: str) -> dict:
@@ -136,6 +137,18 @@ def cash_total(today: dt.date) -> float:
 def auto_buys(fxs: pd.Series, today: dt.date) -> list[dict]:
     """settings.yml 의 auto_buys → 미국 거래일마다 시가·환율로 산 것으로 추정한 기록."""
     plans = load_yaml("settings.yml").get("auto_buys") or []
+    # 토스 매수 알림으로 들어온 실제 매수 (data/buys.csv) — 있으면 추정치 대신 사용
+    actual: dict[tuple[str, str], tuple[float, float]] = {}
+    bp = DATA / "buys.csv"
+    if bp.exists():
+        with bp.open(encoding="utf-8") as f:
+            for r in csv.DictReader(f):
+                try:
+                    actual[(r["date"].strip(), r["ticker"].strip().upper())] = (float(r["amount_krw"]), float(r["amount_usd"]))
+                except (KeyError, ValueError):
+                    pass
+    used: set[tuple[str, str]] = set()
+    price_cache: dict[str, pd.DataFrame] = {}
     as_of = load_yaml("holdings.yml").get("as_of")
     as_of = dt.date.fromisoformat(str(as_of)) if as_of else None
     rows = []
@@ -146,16 +159,36 @@ def auto_buys(fxs: pd.Series, today: dt.date) -> list[dict]:
         if amt <= 0 or start > end:
             continue
         h = yf.Ticker(sym).history(start=start.isoformat(), end=(end + dt.timedelta(days=1)).isoformat(), auto_adjust=False)
+        price_cache[sym] = h
         for idx, r in h.iterrows():
             d = pd.Timestamp(idx).date()
             price = num(r.get("Open")) or num(r.get("Close"))
             fx = fx_on(fxs, d)
             if not price or not fx or d < start or d > end:
                 continue
+            key = (d.isoformat(), sym.upper())
+            if key in actual:   # 실제 매수 금액(원·달러)으로 대체
+                krw, usd = actual[key]; used.add(key)
+                rows.append({"date": d.isoformat(), "ticker": sym, "amount_krw": round(krw), "price_usd": round(price, 4),
+                             "fx": round(krw / usd, 2), "shares": round(usd / price, 8), "add": 0 if as_of and d < as_of else 1, "src": "actual"})
+                continue
             rows.append({"date": d.isoformat(), "ticker": sym, "amount_krw": round(amt),
-                         "price_usd": round(price, 4), "fx": round(fx, 2), "shares": round(amt / fx / price, 8),
+                         "price_usd": round(price, 4), "fx": round(fx, 2), "shares": round(amt * BUY_RATE / fx / price, 8),
                          # 캡처(as_of) 수량에 이미 들어 있는 매수는 0 → 수량에 더하지 않음
-                         "add": 0 if as_of and d < as_of else 1})
+                         "add": 0 if as_of and d < as_of else 1, "src": "est"})
+    # 계획에 없던 실제 매수도 기록 (그날 시가로 수량 계산)
+    for (ds, sym), (krw, usd) in actual.items():
+        if (ds, sym) in used:
+            continue
+        d = dt.date.fromisoformat(ds)
+        try:
+            h = yf.Ticker(sym).history(start=ds, end=(d + dt.timedelta(days=4)).isoformat(), auto_adjust=False)
+            price = num(h["Open"].iloc[0]) if len(h) else None
+        except Exception:
+            price = None
+        if price:
+            rows.append({"date": ds, "ticker": sym, "amount_krw": round(krw), "price_usd": round(price, 4), "fx": round(krw / usd, 2),
+                         "shares": round(usd / price, 8), "add": 0 if as_of and d < as_of else 1, "src": "actual"})
     rows.sort(key=lambda r: (r["date"], r["ticker"]))
     return rows
 
@@ -215,7 +248,7 @@ def main() -> None:
     except Exception as e:
         print(f"자동 매수 계산 실패: {e}")
     with (DATA / "autobuys.csv").open("w", encoding="utf-8", newline="") as f:
-        w = csv.DictWriter(f, fieldnames=["date", "ticker", "amount_krw", "price_usd", "fx", "shares", "add"])
+        w = csv.DictWriter(f, fieldnames=["date", "ticker", "amount_krw", "price_usd", "fx", "shares", "add", "src"])
         w.writeheader()
         w.writerows(ab)
     extra: dict[str, float] = {}

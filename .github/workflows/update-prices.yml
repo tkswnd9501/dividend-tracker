@@ -12,6 +12,7 @@ on:
       - 'data/assets.yml'
       - 'data/settings.yml'
       - 'data/dividends.csv'
+      - 'data/buys.csv'
       - 'scripts/update_prices.py'
       - '.github/workflows/update-prices.yml'
 permissions:

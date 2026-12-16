@@ -62,6 +62,16 @@ async function run(env, { diag = false } = {}) {
     } else {
       recs = m.content.split(/\n\s*\n/).map((c) => parseText(c, mdate, tickers)).filter(Boolean);
     }
+    // 토스 매수 알림: "QQQM 구매 성공 991원($0.72) 구매했어요."
+    const buy = !imgs.length && parseBuy(m.content || '');
+    if (buy) {
+      buy.date = etDate(new Date(m.timestamp));   // 미국장 거래일 기준
+      let reply = null, ok = true;
+      try { reply = await recordBuy(gh, buy); } catch (e) { reply = '❌ 매수 기록 실패: ' + e.message; ok = false; }
+      if (reply) await fetch(ch, { method: 'POST', headers: dh, body: JSON.stringify({ content: reply, message_reference: { message_id: m.id, fail_if_not_exists: false }, allowed_mentions: { parse: [] } }) });
+      await fetch(`${ch}/${m.id}/reactions/${encodeURIComponent(ok ? '✅' : '❌')}/@me`, { method: 'PUT', headers: dh });
+      out.done.push('buy'); continue;
+    }
     // 자동매수 명령: "자동매수 VOO 2000" / "자동매수 VOO 중지" / "자동매수"(목록)
     if (!imgs.length && /^\s*자동\s*매수/.test(m.content || '')) {
       let reply, ok = true;
@@ -98,6 +108,49 @@ async function testAi(env) {
   let rec = null, error = null;
   try { rec = await readImage(env, a, tickers, kst(new Date(m.timestamp)), dbg); } catch (e) { error = String(e); }
   return { message: m.timestamp, error, accepted: rec, model: dbg.model, raw: dbg.raw, parsed: dbg.parsed, fetch: dbg.fetch, attempts: dbg.attempts };
+}
+
+// ───────── 토스 매수 알림 → data/buys.csv 실제 매수 기록 + 자동매수 금액 자동 변경 ─────────
+const BUY_RATE = 0.991;   // 토스 주식 모으기: 1,000원 주문 → 약 991원 매수 (환전 등)
+function parseBuy(text) {
+  const t = (text || '').normalize('NFKC');
+  const m = t.match(/\b([A-Z][A-Z0-9.]{0,9})\s*구매\s*성공[\s\S]*?([\d,]+)\s*원\s*\(\s*\$\s*([\d.,]+)\s*\)/);
+  if (!m) return null;
+  const krw = +m[2].replace(/,/g, ''), usd = +m[3].replace(/,/g, '');
+  return krw > 0 && usd > 0 ? { ticker: m[1], krw, usd } : null;
+}
+function etDate(d) {
+  const p = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit' }).format(d);
+  return p;   // YYYY-MM-DD
+}
+async function recordBuy(gh, b) {
+  // 1) 실제 매수 기록
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const f = await gh.get('data/buys.csv');
+    const lines = (f?.text || 'date,ticker,amount_krw,amount_usd,memo\n').trimEnd().split('\n');
+    const head = lines.shift();
+    if (lines.some((l) => { const c = l.split(','); return c[0] === b.date && c[1] === b.ticker; })) break;  // 이미 있음
+    lines.push([b.date, b.ticker, b.krw, b.usd, '토스 알림'].join(','));
+    lines.sort();
+    const r = await gh.put('data/buys.csv', [head, ...lines].join('\n') + '\n', f?.sha, `매수 기록: ${b.date} ${b.ticker}`);
+    if (r.ok) break;
+    if (r.status !== 409) throw new Error('GitHub 저장 실패 ' + r.status);
+  }
+  // 2) 자동매수 계획과 금액 비교 → 다르면 자동 변경, 없으면 추가
+  const st = await gh.get('data/settings.yml');
+  const plan = (st?.text || '').split('\n').map((l) => l.match(AB_LINE)).filter(Boolean)
+    .map((m) => ({ ticker: m[2].toUpperCase(), amount: +m[4], start: m[6], end: (m[8].match(/end:\s*"?([\d-]+)/) || [])[1] || null }))
+    .find((p) => p.ticker === b.ticker && !p.end);
+  const guess = Math.max(100, Math.round(b.krw / BUY_RATE / 100) * 100);   // 991원 → 1,000원
+  if (!plan) {
+    const r = await autoBuyCommand(gh, `자동매수 ${b.ticker} ${guess}`, b.date);
+    return `🆕 토스에서 ${b.ticker} 자동매수가 새로 확인돼서 하루 ${guess.toLocaleString('ko-KR')}원으로 추가했어요.\n` + r;
+  }
+  if (Math.abs(b.krw / BUY_RATE - plan.amount) / plan.amount > 0.15 && guess !== plan.amount) {
+    const r = await autoBuyCommand(gh, `자동매수 ${b.ticker} ${guess}`, b.date);
+    return `🔁 ${b.ticker} 매수 금액이 ${b.krw.toLocaleString('ko-KR')}원으로 바뀌어서 자동매수를 하루 ${guess.toLocaleString('ko-KR')}원으로 변경했어요.\n` + r;
+  }
+  return null;   // 평소엔 조용히 ✅ 만
 }
 
 // ───────── 자동매수 명령 (data/settings.yml 의 auto_buys 수정) ─────────

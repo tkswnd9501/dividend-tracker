@@ -657,7 +657,7 @@ function renderDividends(C) {
   $('#tblDividends').innerHTML = rows.length ? `<thead><tr><th>날짜</th><th>종목</th><th>세후</th><th>세전</th><th>환율</th><th>재매수</th><th>메모</th></tr></thead><tbody>${rows.map((r) => {
     const usd = (r.currency || 'USD').toUpperCase() === 'USD';
     const f = (v) => v === '' || v == null ? '-' : usd ? dual({ usd: +v, rate: r.rate }) : dual({ krw: +v, rate: fx() });
-    return `<tr><td>${esc(r.date)}</td><td class="tk">${esc(r.ticker)}</td><td>${f(r.amount)}</td><td>${f(r.gross)}</td><td>${usd ? n0(r.rate) : '-'}</td>
+    return `<tr><td>${esc(r.date)}${r.src === 'actual' ? ' <span class="pill">실제</span>' : ''}</td><td class="tk">${esc(r.ticker)}</td><td>${f(r.amount)}</td><td>${f(r.gross)}</td><td>${usd ? n0(r.rate) : '-'}</td>
       <td>${r.reinvest_ticker ? `${esc(r.reinvest_ticker)} ${esc(r.reinvest_qty)}주${r.reinvest_price_usd ? ' @$' + esc(r.reinvest_price_usd) : ''}` : '-'}</td><td style="text-align:left">${esc(r.memo)}</td></tr>`;
   }).join('')}</tbody><tfoot><tr><td>합계</td><td></td><td>${dual({ krw: C.receivedTotal })}</td><td></td><td></td><td></td><td></td></tr></tfoot>`
     : '<tbody><tr><td class="empty">아직 기록이 없어요.</td></tr></tbody>';
@@ -681,7 +681,7 @@ function renderAutobuys() {
     return `<tr><td class="tk">${esc(p.ticker)}${p.end ? '<small>~' + esc(dstr(p.end)) + ' 종료</small>' : ''}</td><td>${won(+p.amount_krw)}</td><td>${esc(dstr(p.start))}</td><td>${b.n}회</td><td>${dual({ krw: b.krw, usd: b.usd })}</td><td>${+b.sh.toFixed(6)}</td><td>${val == null ? '-' : dual({ krw: val, usd: valU })}</td><td class="${cls(useU ? gU : (val ?? b.krw) - b.krw)}">${val == null ? '-' : dual({ krw: val - b.krw, usd: gU, signed: true })}<br><small>${useU && b.usd ? pct(gU / b.usd * 100) : b.krw && val != null ? pct((val / b.krw - 1) * 100) : ''}</small></td></tr>`;
   }).join('')}</tbody><tfoot><tr><td>합계</td><td>${won(plans.filter((p) => !p.end).reduce((a, p) => a + (+p.amount_krw || 0), 0))}</td><td></td><td></td><td>${dual({ krw: sum, usd: sumU })}</td><td></td><td></td><td></td></tr></tfoot></table></div>
   ${rows.length ? `<details class="growth"><summary>최근 매수 내역 (${rows.length}건)</summary><div class="table-wrap"><table><thead><tr><th>날짜(미국)</th><th>종목</th><th>금액</th><th>시가</th><th>환율</th><th>수량</th></tr></thead><tbody>${rows.slice(-40).reverse().map((r) =>
-    `<tr><td>${esc(r.date)}</td><td class="tk">${esc(r.ticker)}</td><td>${dual({ krw: r.amount_krw, rate: r.fx })}</td><td>${dual({ usd: r.price_usd, rate: r.fx })}</td><td>${n0(r.fx)}</td><td>${+r.shares.toFixed(8)}</td></tr>`).join('')}</tbody></table></div></details>` : ''}`;
+    `<tr><td>${esc(r.date)}${r.src === 'actual' ? ' <span class="pill">실제</span>' : ''}</td><td class="tk">${esc(r.ticker)}</td><td>${dual({ krw: r.amount_krw, rate: r.fx })}</td><td>${dual({ usd: r.price_usd, rate: r.fx })}</td><td>${n0(r.fx)}</td><td>${+r.shares.toFixed(8)}</td></tr>`).join('')}</tbody></table></div></details>` : ''}`;
 }
 
 /* ───────── GitHub 연동 ───────── */
