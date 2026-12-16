@@ -18,7 +18,10 @@ projection:
   contribution_ticker: SCHD         # 추가 납입할 종목
   price_growth_mode: same           # same(배당성장률과 동일) | zero(주가 고정) | custom(직접 입력)
   custom_price_growth_pct: 5
-  dividend_growth_cap_pct: 10       # 종목별 배당성장률 기본값 상한
+  dividend_growth_cap_pct: 6        # 종목별 배당성장률 기본값 상한 (과거 5년 CAGR 이 높아도 이 이상은 안 씀)
+  long_term_growth_pct: 3           # 고성장은 오래 못 감 → 성장률이 이 값으로 서서히 줄어듦
+  growth_fade_years: 15             # 위 값까지 줄어드는 데 걸리는 해
+  income_tickers: [SPYI, DIVO]      # 커버드콜·고배당 ETF: 분배금이 거의 안 늘어서 성장률 기본 1%
   pv_inflation_pct: 2.5             # 목표 '현재가치 기준' 계산용 물가
   pension_monthly_krw: 0            # 연금저축 월 납입
   isa_monthly_krw: 0                # ISA (서민형) 월 납입

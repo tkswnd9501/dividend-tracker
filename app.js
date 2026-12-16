@@ -12,7 +12,7 @@ const CFG = { owner: 'tkswnd9501', repo: 'dividend-tracker', branch: 'main', wor
 })();
 const TOKEN_KEY = 'dt_token';
 const ASSETS_KEY = 'dt_assets_local';
-const PROJ_KEY = 'dt_projection';
+const PROJ_KEY = 'dt_projection_v2';   // v2: 현실적 기본값 (이전에 저장된 입력값은 초기화)
 const API = `https://api.github.com/repos/${CFG.owner}/${CFG.repo}`;
 
 // 화면에 없는 칸이 있어도(예: 새 버전 배포 직후 캐시) 멈추지 않도록 빈 요소를 돌려줌
@@ -506,7 +506,8 @@ function projState() {
     fx: saved.fx ?? Math.round(fx() || 1400), wht: saved.wht ?? (set().withholding_pct ?? 15),
     mode: saved.mode ?? (p.price_growth_mode || 'same'), custom: saved.custom ?? (p.custom_price_growth_pct ?? 5),
     monthly: saved.monthly ?? (p.monthly_contribution_krw ?? 0), ticker: saved.ticker ?? (p.contribution_ticker || 'SCHD'),
-    growth: saved.growth || {}, years: p.years || 40, cap: p.dividend_growth_cap_pct ?? 10,
+    growth: saved.growth || {}, years: p.years || 40, cap: p.dividend_growth_cap_pct ?? 6,
+    longG: (p.long_term_growth_pct ?? 3) / 100, fade: p.growth_fade_years ?? 15,
     pension: saved.pension ?? (p.pension_monthly_krw ?? 0), isa: saved.isa ?? (p.isa_monthly_krw ?? 0),
     convert: saved.convert ?? (p.convert_accounts ?? true), convYield: saved.convYield ?? (p.convert_yield_pct ?? 3.0),
   };
@@ -519,7 +520,7 @@ function setupProjection(C) {
   $('#pFx').value = st.fx; $('#pWht').value = st.wht; $('#pMode').value = st.mode; $('#pCustom').value = st.custom; $('#pMonthly').value = st.monthly;
   $('#pPension').value = st.pension; $('#pIsa').value = st.isa; $('#pConvert').checked = !!st.convert; $('#pConvYield').value = st.convYield;
   $('#growthInputs').innerHTML = tickers.filter((t) => tinfo(t)?.ttm_dps).map((t) => {
-    const c = tinfo(t)?.div_cagr_5y; const def = c == null ? 5 : Math.min(st.cap, Math.round(c * 1000) / 10);
+    const c = tinfo(t)?.div_cagr_5y; const def = defGrowth(t, st.cap);
     return `<label title="${c == null ? '기록 부족→5%' : '최근 5년 ' + (c * 100).toFixed(1) + '%'}">${esc(t)}<input type="number" step="0.1" data-g="${esc(t)}" value="${st.growth[t] ?? def}"></label>`;
   }).join('') || '<div class="muted">시세 업데이트 후 표시됩니다.</div>';
   if (!projReady) {
@@ -537,7 +538,10 @@ function saveProj() {
   runProjection();
 }
 // 예측 입력값: 화면 입력(있으면) → 저장값 → settings.yml 순
-function defGrowth(t, cap) { const c = tinfo(t)?.div_cagr_5y; return c == null ? 5 : Math.min(cap, Math.round(c * 1000) / 10); }
+function defGrowth(t, cap) {
+  if ([].concat((set().projection || {}).income_tickers || []).map(String).includes(t)) return 1;   // 커버드콜·고배당 ETF
+  const c = tinfo(t)?.div_cagr_5y; return c == null ? Math.min(cap, 4) : Math.max(0, Math.min(cap, Math.round(c * 1000) / 10));
+}
 function projParams(fromDom = false) {
   const st = projState();
   const g = (t) => {
@@ -587,7 +591,11 @@ function simulate(st) {
   const autoTotal = Object.values(autoYear).reduce((a, v) => a + v, 0);
   const gp = (p) => st.mode === 'same' ? p.gd : st.mode === 'zero' ? 0 : (st.custom || 0) / 100;
   const out = []; let paidIn = C.stocks;
+  pos.forEach((p) => { p.gd0 = p.gd; });
+  // 고성장은 오래 못 감: 성장률이 fade 년에 걸쳐 장기 성장률로 수렴 (이미 낮은 종목은 그대로)
+  const gAt = (p, y) => p.gd0 <= st.longG ? p.gd0 : st.longG + (p.gd0 - st.longG) * Math.max(0, 1 - (y - 1) / (st.fade || 1));
   for (let y = 1; y <= st.years; y++) {
+    pos.forEach((p) => { p.gd = gAt(p, y); });
     const r = { y, year: Y0 + y, age: birth ? Y0 + y - birth : null, usGross: 0, usNet: 0, isa: 0, pension: 0 };
     pos.forEach((p) => {
       const d = p.V * p.y * (1 - p.tax);   // 올해 받은 배당 → 전액 재투자
@@ -614,12 +622,13 @@ function runProjection() {
   const Y0 = +todayStr().slice(0, 4), birth = +set().birth_year || null, penAge = +set().pension_start_age || 55;
   const ageOf = (y) => birth ? ` (${y - birth}세)` : '';
   const cur = currentUsableMonthly(S.C);
+  const pvRate = ((set().projection || {}).pv_inflation_pct ?? 2.5) / 100;
   // 표: 현재, 1·3·5·10·20·30년 후
   const rows = [{ label: '현재', year: Y0, monthly: cur, total: S.C.stocks }]
     .concat([1, 3, 5, 10, 20, 30].filter((y) => y <= sim.length).map((y) => ({ label: `${y}년 후`, year: sim[y - 1].year, monthly: sim[y - 1].monthly, total: sim[y - 1].total })));
-  $('#projTable').innerHTML = `<table class="proj-table"><thead><tr><th>시점</th><th>월 배당 (세후)</th><th>연 배당 (세후)</th><th>총 평가액</th></tr></thead><tbody>${rows.map((r) =>
-    `<tr><td>${r.label} <small class="muted">${r.year}년${ageOf(r.year)}</small></td><td><b>${wonSign(r.monthly)}</b></td><td>${wonSign(r.monthly * 12)}</td><td>${wonSign(r.total)}</td></tr>`).join('')}</tbody></table>`;
-  $('#projNote').textContent = `미국주식 + 연금저축 + ISA 합계 · 연금저축은 ${penAge}세${birth ? `(${birth + penAge}년)` : ''}부터 합계에 포함` +
+  $('#projTable').innerHTML = `<table class="proj-table"><thead><tr><th>시점</th><th>월 배당 (세후)</th><th>지금 돈으로</th><th>연 배당 (세후)</th><th>총 평가액</th></tr></thead><tbody>${rows.map((r) =>
+    `<tr><td>${r.label} <small class="muted">${r.year}년${ageOf(r.year)}</small></td><td><b>${wonSign(r.monthly)}</b></td><td class="muted">${wonSign(r.monthly / Math.pow(1 + pvRate, r.year - Y0))}</td><td>${wonSign(r.monthly * 12)}</td><td>${wonSign(r.total)}</td></tr>`).join('')}</tbody></table>`;
+  $('#projNote').textContent = `미국주식 + 연금저축 + ISA 합계 · 연금저축은 ${penAge}세${birth ? `(${birth + penAge}년)` : ''}부터 합계에 포함 · 배당성장률은 ${st.fade}년에 걸쳐 ${(st.longG * 100).toFixed(0)}%로 서서히 낮아진다고 가정 · '지금 돈으로'는 물가 ${(pvRate * 100).toFixed(1)}% 반영` +
     ((set().auto_buys || []).some((x) => !x.end) ? ' · 매일 자동 매수(settings.yml auto_buys, 1년 252 거래일) 포함' : '');
   // 차트: 연도별 월 배당 막대 + 목표선
   const labels = [String(Y0), ...sim.map((r) => String(r.year))];
@@ -630,8 +639,9 @@ function runProjection() {
   charts.chProjection = new Chart($('#chProjection'), {
     data: { labels, datasets: [
       { type: 'bar', label: '월 배당 (세후)', data, backgroundColor: '#2563eb', borderRadius: 2, order: 2 },
+      { type: 'bar', label: '지금 돈으로', data: data.map((v, i) => Math.round(v / Math.pow(1 + pvRate, i))), backgroundColor: 'rgba(147,197,253,.95)', borderRadius: 2, order: 1, grouped: false },
       ...goals.map((g, i) => ({ type: 'line', label: `목표 ${g % 10000 === 0 ? (g / 10000).toLocaleString('ko-KR') + '만' : won(g)}`, data: labels.map(() => g),
-        borderColor: dash[i % dash.length], borderDash: [5, 4], borderWidth: 1.5, pointRadius: 0, fill: false, order: 1 })),
+        borderColor: dash[i % dash.length], borderDash: [5, 4], borderWidth: 1.5, pointRadius: 0, fill: false, order: 0 })),
     ] },
     options: { responsive: true, maintainAspectRatio: false, interaction: { mode: 'index', intersect: false },
       plugins: { legend: { labels: { boxWidth: 14, font: { size: 11 }, sort: (a, b) => a.datasetIndex - b.datasetIndex } }, tooltip: { callbacks: { label: (c) => `${c.dataset.label}: ${wonSign(c.parsed.y)}` } } },
@@ -734,8 +744,24 @@ function bind() {
   $('#saveAssets').addEventListener('click', saveAssets);
 }
 
+// 자동 새로고침: 화면으로 돌아오면(1분 이상 지났을 때) + 보고 있는 동안 5분마다. 입력 중이면 건너뜀
+let lastLoad = 0, loading = false;
+async function refresh(minGap = 60e3) {
+  if (loading || Date.now() - lastLoad < minGap || document.visibilityState !== 'visible') return;
+  const ae = document.activeElement;
+  if (ae && /^(INPUT|SELECT|TEXTAREA)$/.test(ae.tagName)) return;
+  if ($('#tokenDlg').open) return;
+  loading = true;
+  try { await loadAll(); const y = window.scrollY; render(); window.scrollTo(0, y); lastLoad = Date.now(); }
+  catch (e) { console.error(e); }
+  loading = false;
+}
+document.addEventListener('visibilitychange', () => refresh());
+window.addEventListener('focus', () => refresh());
+setInterval(() => refresh(4.5 * 60e3), 5 * 60e3);
+
 (async () => {
   bind();
-  try { await loadAll(); render(); }
+  try { await loadAll(); render(); lastLoad = Date.now(); }
   catch (e) { console.error(e); status('불러오기 실패: ' + e.message, true, true); }
 })();
