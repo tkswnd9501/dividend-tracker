@@ -210,7 +210,9 @@ async function readImage(env, a, tickers, mdate, dbg = {}) {
   if (!j.dividend) return null;
   const ticker = String(j.ticker || '').toUpperCase();
   const net = Number(j.net), gross = j.gross == null ? null : Number(j.gross), tax = Number(j.tax || 0), fee = Number(j.fee || 0);
-  const date = /^\d{4}-\d{2}-\d{2}$/.test(j.date || '') ? j.date : null;
+  // 날짜: "2026-12-15", "2026년 12월 15일 07:46", "2026.12.15" 등 모두 허용
+  const dm = String(j.date || '').match(/(20\d{2})\D{1,3}(\d{1,2})\D{1,3}(\d{1,2})/);
+  const date = dm ? ymd(+dm[1], +dm[2], +dm[3]) : null;
   // 검증: 아는 종목, 날짜, 세전-세금-수수료 = 세후
   if (!tickers.includes(ticker) || !date || date > mdate || !(net > 0)) return null;
   if (gross == null || Math.abs(gross - tax - fee - net) > 0.011) return null;
