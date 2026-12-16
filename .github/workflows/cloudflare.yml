@@ -39,28 +39,36 @@ jobs:
           DISCORD_BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
         run: |
           python - <<'PY'
-          import os,hmac,hashlib,urllib.request,urllib.error,json
-          url="https://dividend-tracker.tkswnd9501-c23.workers.dev/api/dividends"
+          import os,hmac,hashlib,urllib.request,urllib.error,json,time
+          base="https://dividend-tracker.tkswnd9501-c23.workers.dev"
           origin="https://tkswnd9501.github.io"
-          def check(token=None):
-              headers={"Origin":origin}
-              if token:headers["Authorization"]="Bearer "+token
-              try:
-                  with urllib.request.urlopen(urllib.request.Request(url,headers=headers),timeout=20) as r:
-                      return r.status,json.load(r)
-              except urllib.error.HTTPError as e:return e.code,{}
-          assert check()[0]==401,"Anonymous access not denied"
           token=hmac.new(os.environ["DISCORD_BOT_TOKEN"].encode(),b"dividend-tracker-readonly-sync-v1",hashlib.sha256).hexdigest()
-          status,data=check(token)
-          assert status==200 and isinstance(data.get("records"),list),"Authenticated sync failed"
-          portfolio_url=url.replace("/api/dividends","/api/portfolio")
-          req=urllib.request.Request(portfolio_url,headers={"Origin":origin,"Authorization":"Bearer "+token})
-          with urllib.request.urlopen(req,timeout=20) as r:
-              d=json.load(r)
-              assert isinstance(d.get("revision"),int) and "state" in d
-          try:
-              urllib.request.urlopen(urllib.request.Request(portfolio_url,headers={"Origin":origin}),timeout=20)
-              raise AssertionError("Anonymous portfolio access allowed")
-          except urllib.error.HTTPError as e:assert e.code==401
-          print("Anonymous denied; authenticated dividend and portfolio reads OK")
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self,*args,**kwargs):return None
+          opener=urllib.request.build_opener(NoRedirect())
+          def check(path,auth=None,method="GET",body=None,request_origin=origin):
+              headers={"Origin":request_origin,"Cache-Control":"no-cache"}
+              if auth:headers["Authorization"]="Bearer "+auth
+              if body is not None:headers["Content-Type"]="application/json"
+              req=urllib.request.Request(base+path,headers=headers,method=method,data=body)
+              try:
+                  with opener.open(req,timeout=15) as r:
+                      raw=r.read()
+                      return r.status,r.headers.get("X-Tracker-API"),json.loads(raw) if raw and r.headers.get("X-Tracker-API")=="portfolio-v2" else {}
+              except urllib.error.HTTPError as e:return e.code,e.headers.get("X-Tracker-API"),{}
+          for attempt in range(8):
+              code,version,_=check("/api/dividends")
+              print("Anonymous probe:",code,"expected worker:",version=="portfolio-v2",flush=True)
+              if code==401 and version=="portfolio-v2":break
+              time.sleep(8)
+          else:raise AssertionError("Anonymous endpoint verification failed")
+          for path,key in [("/api/dividends","records"),("/api/portfolio","state")]:
+              code,version,data=check(path,token)
+              print("Authenticated probe:",path,code,flush=True)
+              assert code==200 and version=="portfolio-v2" and key in data
+              assert check(path,"0"*64)[0]==401
+              assert check(path,request_origin="https://invalid.example")[0]==403
+              assert check(path,method="OPTIONS")[0]==204
+          assert check("/api/portfolio",token,"PUT",b"{}")[0]==400
+          print("Authenticated reads, anonymous denial, CORS and malformed write rejection passed")
           PY

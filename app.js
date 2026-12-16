@@ -278,7 +278,7 @@ async function syncPortfolio(){
  const request=async(method,body)=>fetch(portfolioEndpoint,{method,headers:{Authorization:"Bearer "+token,...(body?{"Content-Type":"application/json"}:{})},...(body?{body:JSON.stringify(body)}:{}),cache:"no-store",credentials:"omit",redirect:"error"});
  try{
   const before=portfolioPayload(),base=baseline();
-  const r=await request("GET");if(!r.ok)throw Error("http");
+  const r=await request("GET");if(!r.ok)throw Error("HTTP "+r.status);
   const remote=await r.json();if(!Number.isSafeInteger(remote.revision)||remote.revision<0)throw Error("shape");
   if(before!==portfolioPayload())return;
   if(remote.state!==null)remote.state=validate(remote.state);
@@ -300,7 +300,7 @@ async function syncPortfolio(){
   if(dirty){await push();return;}
   localStorage.setItem(recoveryKey,before);
   localStorage.setItem(KEY,remotePayload);state=remote.state;setBaseline(remote.revision,remotePayload);syncFields();render();status.textContent="전체 자산 동기화 완료";
- }catch{status.textContent="전체 자산 동기화 실패 · 기존 기록 유지";}finally{portfolioBusy=false;}
+ }catch(e){status.textContent="전체 자산 동기화 실패"+(/^HTTP \\d+$/.test(e.message)?" ("+e.message+")":"")+" · 기존 기록 유지";}finally{portfolioBusy=false;}
 }
 $("portfolioResolve").onclick=async()=>{
  if(!confirm("현재 기기의 기록을 별도 복구 사본으로 보존하고 서버 기록을 불러올까요? 먼저 백업 저장을 권장합니다."))return;

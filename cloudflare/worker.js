@@ -17,7 +17,7 @@ function validate(s){if(!s||!['holdings','cash','dividends'].every(k=>Array.isAr
 function dateNY(){const parts=Object.fromEntries(new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date()).map(x=>[x.type,x.value]));return parts.year+'-'+parts.month+'-'+parts.day;}
 function isoDate(x){return typeof x==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(x)&&Number.isFinite(Date.parse(x))&&new Date(x).toISOString().slice(0,10)===x;}
 
-const apiHeaders={"Access-Control-Allow-Origin":TRACKER_ORIGIN,"Access-Control-Allow-Methods":"GET, PUT, OPTIONS","Access-Control-Allow-Headers":"Authorization, Content-Type","Vary":"Origin","Cache-Control":"no-store","X-Content-Type-Options":"nosniff","Content-Type":"application/json"};
+const apiHeaders={"Access-Control-Allow-Origin":TRACKER_ORIGIN,"Access-Control-Allow-Methods":"GET, PUT, OPTIONS","Access-Control-Allow-Headers":"Authorization, Content-Type","Vary":"Origin","Cache-Control":"no-store","X-Tracker-API":"portfolio-v2","X-Content-Type-Options":"nosniff","Content-Type":"application/json"};
 function apiResponse(data,status=200){return new Response(JSON.stringify(data),{status,headers:apiHeaders});}
 async function syncApi(req,env){
  const u=new URL(req.url);
@@ -83,7 +83,7 @@ async function syncArchive(env){
  await env.DB.prepare("INSERT OR IGNORE INTO sync_pairing(marker) VALUES(?)").bind(marker).run();
 }
 
-// Scheduler only. No public HTTP endpoint or portfolio storage.
+// Authenticated private API and scheduled OCR archive.
 export default {
   async fetch(request,env) { try{return await syncApi(request,env);}catch{console.error("Sync API failed");return apiResponse({},503);} },
   async scheduled(event, env, ctx) {
