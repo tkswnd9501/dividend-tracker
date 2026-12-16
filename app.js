@@ -15,7 +15,8 @@ const ASSETS_KEY = 'dt_assets_local';
 const PROJ_KEY = 'dt_projection';
 const API = `https://api.github.com/repos/${CFG.owner}/${CFG.repo}`;
 
-const $ = (s) => document.querySelector(s);
+// 화면에 없는 칸이 있어도(예: 새 버전 배포 직후 캐시) 멈추지 않도록 빈 요소를 돌려줌
+const $ = (s) => document.querySelector(s) || document.createElement('div');
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const n0 = (v) => (v == null || !isFinite(v)) ? '-' : Math.round(v).toLocaleString('ko-KR');
 const won = (v) => (v == null || !isFinite(v)) ? '-' : n0(v) + '원';

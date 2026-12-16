@@ -30,6 +30,8 @@ jobs:
           mkdir site
           cp index.html style.css app.js .nojekyll site/
           cp -r data site/data
+          # 배포마다 app.js·style.css 주소를 바꿔서 브라우저가 옛 파일을 섞어 쓰지 않게
+          sed -i "s#app.js\"#app.js?v=${GITHUB_SHA::7}\"#; s#style.css\"#style.css?v=${GITHUB_SHA::7}\"#" site/index.html
       - uses: actions/configure-pages@v6.0.0
       - uses: actions/upload-pages-artifact@v5.0.0
         with:
