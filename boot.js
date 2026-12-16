@@ -1,0 +1,2 @@
+document.addEventListener("DOMContentLoaded",()=>{const b=document.getElementById("tossRefresh"),s=document.getElementById("tossStatus");if(b&&s&&!b.onclick){s.textContent="트래커 스크립트 초기화 실패";b.addEventListener("click",()=>{s.textContent="스크립트 초기화 실패 · 페이지 새로고침 필요";});}});
+window.addEventListener("error",()=>{const s=document.getElementById("tossStatus");if(s&&s.textContent==="연결 확인 중")s.textContent="트래커 스크립트 실행 오류";});
