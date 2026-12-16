@@ -142,8 +142,6 @@ def auto_buys(fxs: pd.Series, today: dt.date) -> list[dict]:
     for p in plans:
         sym, amt = str(p["ticker"]), float(p.get("amount_krw") or 0)
         start = dt.date.fromisoformat(str(p["start"]))
-        if as_of and as_of > start:
-            start = as_of  # 캡처 수량에 이미 포함된 매수는 제외
         end = dt.date.fromisoformat(str(p["end"])) if p.get("end") else today
         if amt <= 0 or start > end:
             continue
@@ -155,7 +153,9 @@ def auto_buys(fxs: pd.Series, today: dt.date) -> list[dict]:
             if not price or not fx or d < start or d > end:
                 continue
             rows.append({"date": d.isoformat(), "ticker": sym, "amount_krw": round(amt),
-                         "price_usd": round(price, 4), "fx": round(fx, 2), "shares": round(amt / fx / price, 8)})
+                         "price_usd": round(price, 4), "fx": round(fx, 2), "shares": round(amt / fx / price, 8),
+                         # 캡처(as_of) 수량에 이미 들어 있는 매수는 0 → 수량에 더하지 않음
+                         "add": 0 if as_of and d < as_of else 1})
     rows.sort(key=lambda r: (r["date"], r["ticker"]))
     return rows
 
@@ -215,11 +215,13 @@ def main() -> None:
     except Exception as e:
         print(f"자동 매수 계산 실패: {e}")
     with (DATA / "autobuys.csv").open("w", encoding="utf-8", newline="") as f:
-        w = csv.DictWriter(f, fieldnames=["date", "ticker", "amount_krw", "price_usd", "fx", "shares"])
+        w = csv.DictWriter(f, fieldnames=["date", "ticker", "amount_krw", "price_usd", "fx", "shares", "add"])
         w.writeheader()
         w.writerows(ab)
     extra: dict[str, float] = {}
     for r in ab:
+        if not r["add"]:
+            continue
         extra[r["ticker"]] = extra.get(r["ticker"], 0.0) + r["shares"]
 
     # 자산 스냅샷 (물가 방어 차트용)

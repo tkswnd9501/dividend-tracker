@@ -28,6 +28,19 @@ const big = (v) => { // 1억 2,345만원
 };
 const pct = (v, d = 1, sign = true) => (v == null || !isFinite(v)) ? '-' : (sign && v > 0 ? '+' : '') + v.toFixed(d) + '%';
 const cls = (v) => v > 0 ? 'up' : v < 0 ? 'down' : '';
+let CUR = localStorage.getItem('dt_cur') || 'KRW';   // 표의 기본 통화 ($ / 원)
+const usdFmt = (v) => { if (v == null || !isFinite(v)) return '-'; const a = Math.abs(v), s = v < 0 ? '-' : '';
+  return s + '$' + (a >= 1 ? a.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : a.toFixed(a > 0 && a < 0.01 ? 4 : 2)); };
+// 원화·달러 함께 표시: 선택한 통화를 크게, 다른 통화를 작게
+function dual({ krw = null, usd = null, rate = null, signed = false }) {
+  rate = rate || +(S.prices || {}).fx || null;
+  if (krw == null && usd != null && rate) krw = usd * rate;
+  if (usd == null && krw != null && rate) usd = krw / rate;
+  const sg = (v) => signed && v > 0 ? '+' : '';
+  const k = krw == null ? '-' : sg(krw) + n0(krw) + '원', u = usd == null ? '-' : sg(usd) + usdFmt(usd);
+  const [a, b] = CUR === 'USD' ? [u, k] : [k, u];
+  return `${a}<br><small class="muted">${b}</small>`;
+}
 const token = () => localStorage.getItem(TOKEN_KEY) || '';
 const todayStr = () => new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10);
 const dstr = (d) => d instanceof Date ? d.toISOString().slice(0, 10) : (d == null ? '' : String(d));
@@ -84,10 +97,10 @@ async function loadAll() {
     prices: p ? JSON.parse(p) : { tickers: {} },
     dividends: parseCSV(d),
     history: parseCSV(hist),
-    autobuys: parseCSV(ab).map((r) => ({ ...r, amount_krw: +r.amount_krw, shares: +r.shares, price_usd: +r.price_usd, fx: +r.fx })),
+    autobuys: parseCSV(ab).map((r) => ({ ...r, amount_krw: +r.amount_krw, shares: +r.shares, price_usd: +r.price_usd, fx: +r.fx, add: r.add !== '0' })),
   };
   // 자동 매수분을 보유 수량에 더하기
-  S.autobuys.forEach((r) => {
+  S.autobuys.filter((r) => r.add).forEach((r) => {
     let pos = S.holdings.find((x) => x.ticker === r.ticker);
     if (!pos) { pos = normPos({ ticker: r.ticker, name: r.ticker, shares: 0, cost_krw: 0 }); S.holdings.push(pos); }
     pos.shares += r.shares; pos.cost_krw = (pos.cost_krw || 0) + r.amount_krw; pos.autoShares = (pos.autoShares || 0) + r.shares;
@@ -334,16 +347,16 @@ function posTable(rows, { taxed }) {
   <tbody>${rows.sort((a, b) => (b.value || 0) - (a.value || 0)).map((x) => `<tr>
     <td class="tk">${esc(x.ticker)}<small>${esc(x.name || x.t?.name || '')}${x.account ? ' · ' + x.account : ''}${x.autoShares ? ' · 자동 +' + (+x.autoShares.toFixed(6)) + '주' : ''}</small></td>
     <td>${+x.shares.toFixed(6)}</td>
-    <td>${x.price == null ? '-' : x.usd ? '$' + x.price.toFixed(2) : n0(x.price)}${x.t?.prev_close ? `<br><small class="${cls(x.price - x.t.prev_close)}">${pct((x.price / x.t.prev_close - 1) * 100, 2)}</small>` : ''}</td>
-    <td>${won(x.value)}</td>
-    <td class="${cls(x.gain)}">${x.gain == null ? '-' : (x.gain > 0 ? '+' : '') + n0(x.gain)}<br><small>${pct(x.gainPct)}</small></td>
+    <td>${x.price == null ? '-' : x.usd ? dual({ usd: x.price }) : dual({ krw: x.price })}${x.t?.prev_close ? `<br><small class="${cls(x.price - x.t.prev_close)}">${pct((x.price / x.t.prev_close - 1) * 100, 2)}</small>` : ''}</td>
+    <td>${x.value == null ? '-' : dual({ krw: x.value })}</td>
+    <td class="${cls(x.gain)}">${x.gain == null ? '-' : dual({ krw: x.gain, signed: true })}<br><small>${pct(x.gainPct)}</small></td>
     <td>${x.yieldPct ? x.yieldPct.toFixed(2) + '%' : '-'}</td>
-    <td>${x.annualNet ? won(x.annualNet) : '-'}</td>
+    <td>${x.annualNet ? dual({ krw: x.annualNet }) : '-'}</td>
     <td>${val ? ((x.value || 0) / val * 100).toFixed(1) + '%' : '-'}</td>
     <td>${x.payMonths.length === 12 ? '<span class="pill">매월</span>' : x.payMonths.map((m) => `<span class="pill">${m}월</span>`).join('') || '-'}</td>
   </tr>`).join('')}</tbody>
-  <tfoot><tr><td>합계</td><td></td><td></td><td>${won(val)}</td><td class="${cls(g)}">${(g > 0 ? '+' : '') + n0(g)}<br><small>${cost ? pct(g / cost * 100) : ''}</small></td>
-  <td>${val ? (sum('annualGross') / val * 100).toFixed(2) + '%' : '-'}</td><td>${won(sum('annualNet'))}</td><td></td><td></td></tr></tfoot>`;
+  <tfoot><tr><td>합계</td><td></td><td></td><td>${dual({ krw: val })}</td><td class="${cls(g)}">${dual({ krw: g, signed: true })}<br><small>${cost ? pct(g / cost * 100) : ''}</small></td>
+  <td>${val ? (sum('annualGross') / val * 100).toFixed(2) + '%' : '-'}</td><td>${dual({ krw: sum('annualNet') })}</td><td></td><td></td></tr></tfoot>`;
 }
 function renderHoldings(C) { $('#tblHoldings').innerHTML = posTable(C.us, { taxed: true }); }
 function renderAccounts(C) { $('#tblAccounts').innerHTML = posTable(C.acc, { taxed: false }); }
@@ -470,12 +483,12 @@ function runProjection() {
 /* 배당 기록 */
 function renderDividends(C) {
   const rows = [...C.received].sort((a, b) => (b.date || '').localeCompare(a.date || ''));
-  $('#tblDividends').innerHTML = rows.length ? `<thead><tr><th>날짜</th><th>종목</th><th>세후</th><th>세전</th><th>원화</th><th>재매수</th><th>메모</th></tr></thead><tbody>${rows.map((r) => {
+  $('#tblDividends').innerHTML = rows.length ? `<thead><tr><th>날짜</th><th>종목</th><th>세후</th><th>세전</th><th>환율</th><th>재매수</th><th>메모</th></tr></thead><tbody>${rows.map((r) => {
     const usd = (r.currency || 'USD').toUpperCase() === 'USD';
-    const f = (v) => v === '' || v == null ? '-' : usd ? '$' + (+v).toFixed(2) : n0(+v);
-    return `<tr><td>${esc(r.date)}</td><td class="tk">${esc(r.ticker)}</td><td>${f(r.amount)}</td><td>${f(r.gross)}</td><td>${won(r.krw)}${usd ? `<br><small class="muted">@${n0(r.rate)}</small>` : ''}</td>
+    const f = (v) => v === '' || v == null ? '-' : usd ? dual({ usd: +v, rate: r.rate }) : dual({ krw: +v, rate: fx() });
+    return `<tr><td>${esc(r.date)}</td><td class="tk">${esc(r.ticker)}</td><td>${f(r.amount)}</td><td>${f(r.gross)}</td><td>${usd ? n0(r.rate) : '-'}</td>
       <td>${r.reinvest_ticker ? `${esc(r.reinvest_ticker)} ${esc(r.reinvest_qty)}주${r.reinvest_price_usd ? ' @$' + esc(r.reinvest_price_usd) : ''}` : '-'}</td><td style="text-align:left">${esc(r.memo)}</td></tr>`;
-  }).join('')}</tbody><tfoot><tr><td>합계</td><td></td><td></td><td></td><td>${won(C.receivedTotal)}</td><td></td><td></td></tr></tfoot>`
+  }).join('')}</tbody><tfoot><tr><td>합계</td><td></td><td>${dual({ krw: C.receivedTotal })}</td><td></td><td></td><td></td><td></td></tr></tfoot>`
     : '<tbody><tr><td class="empty">아직 기록이 없어요.</td></tr></tbody>';
 }
 
@@ -486,13 +499,13 @@ function renderAutobuys() {
   const by = {};
   rows.forEach((r) => { const b = by[r.ticker] = by[r.ticker] || { n: 0, krw: 0, sh: 0 }; b.n++; b.krw += r.amount_krw; b.sh += r.shares; });
   const sum = rows.reduce((a, r) => a + r.amount_krw, 0);
-  $('#autoBuys').innerHTML = `<div class="table-wrap"><table><thead><tr><th>종목</th><th>하루</th><th>시작</th><th>횟수</th><th>누적 금액</th><th>누적 수량</th><th>현재 가치</th></tr></thead><tbody>${plans.map((p) => {
+  $('#autoBuys').innerHTML = `<div class="table-wrap"><table><thead><tr><th>종목</th><th>하루</th><th>시작</th><th>횟수</th><th>누적 금액</th><th>누적 수량</th><th>현재 가치</th><th>손익</th></tr></thead><tbody>${plans.map((p) => {
     const b = by[p.ticker] || { n: 0, krw: 0, sh: 0 }, t = tinfo(p.ticker);
     const val = t?.price ? b.sh * t.price * (t.currency === 'USD' ? (fx() || 0) : 1) : null;
-    return `<tr><td class="tk">${esc(p.ticker)}${p.end ? '<small>종료 ' + esc(dstr(p.end)) + '</small>' : ''}</td><td>${won(+p.amount_krw)}</td><td>${esc(dstr(p.start))}</td><td>${b.n}회</td><td>${won(b.krw)}</td><td>${+b.sh.toFixed(6)}</td><td class="${cls((val ?? b.krw) - b.krw)}">${won(val)}</td></tr>`;
-  }).join('')}</tbody><tfoot><tr><td>합계</td><td>${won(plans.filter((p) => !p.end).reduce((a, p) => a + (+p.amount_krw || 0), 0))}</td><td></td><td></td><td>${won(sum)}</td><td></td><td></td></tr></tfoot></table></div>
+    return `<tr><td class="tk">${esc(p.ticker)}${p.end ? '<small>종료 ' + esc(dstr(p.end)) + '</small>' : ''}</td><td>${won(+p.amount_krw)}</td><td>${esc(dstr(p.start))}</td><td>${b.n}회</td><td>${dual({ krw: b.krw })}</td><td>${+b.sh.toFixed(6)}</td><td>${val == null ? '-' : dual({ krw: val })}</td><td class="${cls((val ?? b.krw) - b.krw)}">${val == null ? '-' : dual({ krw: val - b.krw, signed: true })}<br><small>${b.krw && val != null ? pct((val / b.krw - 1) * 100) : ''}</small></td></tr>`;
+  }).join('')}</tbody><tfoot><tr><td>합계</td><td>${won(plans.filter((p) => !p.end).reduce((a, p) => a + (+p.amount_krw || 0), 0))}</td><td></td><td></td><td>${dual({ krw: sum })}</td><td></td><td></td><td></td></tr></tfoot></table></div>
   ${rows.length ? `<details class="growth"><summary>최근 매수 내역 (${rows.length}건)</summary><div class="table-wrap"><table><thead><tr><th>날짜(미국)</th><th>종목</th><th>금액</th><th>시가</th><th>환율</th><th>수량</th></tr></thead><tbody>${rows.slice(-40).reverse().map((r) =>
-    `<tr><td>${esc(r.date)}</td><td class="tk">${esc(r.ticker)}</td><td>${won(r.amount_krw)}</td><td>$${r.price_usd.toFixed(2)}</td><td>${n0(r.fx)}</td><td>${+r.shares.toFixed(8)}</td></tr>`).join('')}</tbody></table></div></details>` : ''}`;
+    `<tr><td>${esc(r.date)}</td><td class="tk">${esc(r.ticker)}</td><td>${dual({ krw: r.amount_krw, rate: r.fx })}</td><td>${dual({ usd: r.price_usd, rate: r.fx })}</td><td>${n0(r.fx)}</td><td>${+r.shares.toFixed(8)}</td></tr>`).join('')}</tbody></table></div></details>` : ''}`;
 }
 
 /* ───────── GitHub 연동 ───────── */
@@ -533,6 +546,14 @@ async function updatePrices() {
 
 /* ───────── 시작 ───────── */
 function bind() {
+  document.querySelectorAll('#curToggle button').forEach((b) => {
+    b.classList.toggle('on', b.dataset.cur === CUR);
+    b.addEventListener('click', () => {
+      CUR = b.dataset.cur; localStorage.setItem('dt_cur', CUR);
+      document.querySelectorAll('#curToggle button').forEach((x) => x.classList.toggle('on', x.dataset.cur === CUR));
+      const y = window.scrollY; render(); window.scrollTo(0, y);
+    });
+  });
   $('#btnUpdate').addEventListener('click', updatePrices);
   $('#tokenDlg').addEventListener('close', () => {
     const v = $('#tokenDlg').returnValue;

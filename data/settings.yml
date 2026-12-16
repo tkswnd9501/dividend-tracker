@@ -20,10 +20,11 @@ projection:
 
 # 토스 주식 모으기 (매일 자동 소수점 매수)
 # 미국 거래일마다 amount_krw 만큼 그날 시가·환율로 샀다고 보고 수량을 자동으로 더합니다(추정치).
-# start: 이 날짜(미국 거래일)부터 기록. 중단하면 end: "YYYY-MM-DD" 를 추가하세요.
+# start: 자동 매수 시작일. holdings.yml 의 as_of 이전 매수는 기록만 보여주고 수량에는 더하지 않습니다(캡처에 이미 포함).
+# 중단하면 end: "YYYY-MM-DD" 를 추가하세요.
 auto_buys:
-  - { ticker: VOO,  amount_krw: 1000, start: "2026-12-16" }
-  - { ticker: SCHD, amount_krw: 1000, start: "2026-12-16" }
-  - { ticker: SPYI, amount_krw: 1000, start: "2026-12-16" }
-  - { ticker: DIVO, amount_krw: 1000, start: "2026-12-16" }
-  - { ticker: QQQM, amount_krw: 1000, start: "2026-12-16" }
+  - { ticker: VOO,  amount_krw: 1000, start: "2026-07-31" }
+  - { ticker: SCHD, amount_krw: 1000, start: "2026-11-04" }
+  - { ticker: SPYI, amount_krw: 1000, start: "2026-11-04" }
+  - { ticker: DIVO, amount_krw: 1000, start: "2026-11-04" }
+  - { ticker: QQQM, amount_krw: 1000, start: "2026-12-15" }
