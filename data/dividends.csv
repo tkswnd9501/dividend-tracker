@@ -1,0 +1,2 @@
+date,ticker,amount,currency,gross,reinvest_ticker,reinvest_qty,reinvest_price_usd,memo
+2026-12-15,SCHD,0.12,USD,0.14,,,,외국납부세금 $0.02

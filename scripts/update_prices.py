@@ -1,0 +1,209 @@
+"""시세·배당·환율을 받아 data/prices.json 과 data/history.csv 를 갱신합니다.
+
+GitHub Actions(.github/workflows/update-prices.yml)에서 실행됩니다.
+"""
+from __future__ import annotations
+
+import csv
+import datetime as dt
+import json
+import math
+from pathlib import Path
+
+import pandas as pd
+import yaml
+import yfinance as yf
+
+ROOT = Path(__file__).resolve().parent.parent
+DATA = ROOT / "data"
+KST = dt.timezone(dt.timedelta(hours=9))
+PAY_LAG_DAYS = 5  # 배당락일 → 국내 증권사 입금까지 대략적인 차이
+
+
+def load_yaml(name: str) -> dict:
+    p = DATA / name
+    if not p.exists():
+        return {}
+    return yaml.safe_load(p.read_text(encoding="utf-8")) or {}
+
+
+def all_tickers() -> dict[str, str]:
+    out: dict[str, str] = {}
+    for h in load_yaml("holdings.yml").get("holdings") or []:
+        out[str(h["ticker"])] = h.get("name") or h["ticker"]
+    acc = load_yaml("accounts.yml")
+    for key in ("pension", "isa"):
+        for h in acc.get(key) or []:
+            out[str(h["ticker"])] = h.get("name") or h["ticker"]
+    ct = (load_yaml("settings.yml").get("projection") or {}).get("contribution_ticker")
+    if ct and ct not in out:
+        out[str(ct)] = str(ct)
+    return out
+
+
+def num(x) -> float | None:
+    try:
+        v = float(x)
+        return None if math.isnan(v) else v
+    except (TypeError, ValueError):
+        return None
+
+
+def dividend_info(divs: pd.Series, today: dt.date) -> dict:
+    if divs is None or divs.empty:
+        return {"ttm_dps": 0.0, "events": [], "div_cagr_5y": None}
+    s = divs.copy()
+    s.index = [d.date() for d in pd.to_datetime(s.index)]
+
+    # 최근 12개월 배당: 예상 입금월별로 하나씩만 (월배당 13회 중복 방지)
+    by_month: dict[int, dict] = {}
+    for d, amt in s.items():
+        if (today - d).days > 370 or d > today:
+            continue
+        pay = d + dt.timedelta(days=PAY_LAG_DAYS)
+        m = pay.month
+        if m not in by_month or by_month[m]["ex_date"] < d.isoformat():
+            by_month[m] = {"ex_date": d.isoformat(), "amount": float(amt), "pay_month": m}
+    events = sorted(by_month.values(), key=lambda e: e["ex_date"])
+    ttm = sum(e["amount"] for e in events)
+
+    # 연간 배당 합계로 최근 5년 CAGR (첫 해는 일부만 지급됐을 수 있어 제외)
+    yearly: dict[int, float] = {}
+    for d, amt in s.items():
+        yearly[d.year] = yearly.get(d.year, 0.0) + float(amt)
+    first_year = min(yearly) if yearly else today.year
+    last_full = today.year - 1
+    full_years = [y for y in yearly if first_year < y <= last_full]
+    cagr = None
+    if len(full_years) >= 2:
+        start = max(min(full_years), last_full - 5)
+        n = last_full - start
+        a0, a1 = yearly.get(start, 0), yearly.get(last_full, 0)
+        if n > 0 and a0 > 0 and a1 > 0:
+            cagr = (a1 / a0) ** (1 / n) - 1
+    return {"ttm_dps": ttm, "events": events, "div_cagr_5y": cagr}
+
+
+def fetch_ticker(sym: str, name: str, today: dt.date) -> dict:
+    t = yf.Ticker(sym)
+    hist = t.history(period="10d", auto_adjust=False)
+    closes = hist["Close"].dropna() if not hist.empty else pd.Series(dtype=float)
+    price = num(closes.iloc[-1]) if len(closes) else None
+    prev = num(closes.iloc[-2]) if len(closes) > 1 else None
+    currency = "KRW" if sym.endswith((".KS", ".KQ")) else "USD"
+    try:
+        currency = t.fast_info.get("currency") or currency
+    except Exception:
+        pass
+    info = dividend_info(t.dividends, today)
+    return {"name": name, "price": price, "prev_close": prev, "currency": currency, **info}
+
+
+def fx_series(start: dt.date) -> pd.Series:
+    h = yf.Ticker("KRW=X").history(start=start.isoformat(), auto_adjust=False)
+    s = h["Close"].dropna()
+    s.index = [d.date() for d in pd.to_datetime(s.index)]
+    return s
+
+
+def fx_on(series: pd.Series, d: dt.date) -> float | None:
+    past = series[[i <= d for i in series.index]]
+    return num(past.iloc[-1]) if len(past) else None
+
+
+def months_paid(start: str, today: dt.date, total: int) -> int:
+    s = dt.date.fromisoformat(str(start))
+    if today < s:
+        return 0
+    n = (today.year - s.year) * 12 + (today.month - s.month) + (1 if today.day >= s.day else 0)
+    return max(0, min(total, n))
+
+
+def cash_total(today: dt.date) -> float:
+    a = load_yaml("assets.yml")
+    total = sum(float(c.get("balance") or 0) for c in a.get("cash") or [])
+    for s in a.get("savings") or []:
+        if s.get("balance") not in (None, ""):
+            total += float(s["balance"])
+        else:
+            m = dt.date.fromisoformat(str(s["maturity"]))
+            st = dt.date.fromisoformat(str(s["start"]))
+            n_total = (m.year - st.year) * 12 + (m.month - st.month)
+            total += float(s.get("monthly") or 0) * months_paid(str(s["start"]), today, n_total)
+    return total
+
+
+def main() -> None:
+    today = dt.datetime.now(KST).date()
+    tickers = all_tickers()
+
+    out_tickers = {}
+    for sym, name in tickers.items():
+        try:
+            out_tickers[sym] = fetch_ticker(sym, name, today)
+            print(f"{sym}: {out_tickers[sym]['price']}")
+        except Exception as e:  # 한 종목 실패가 전체를 막지 않도록
+            print(f"{sym}: 실패 {e}")
+
+    # 배당 기록 날짜의 환율
+    div_dates = []
+    p = DATA / "dividends.csv"
+    if p.exists():
+        with p.open(encoding="utf-8") as f:
+            for row in csv.DictReader(f):
+                try:
+                    div_dates.append(dt.date.fromisoformat(row["date"].strip()))
+                except Exception:
+                    pass
+    start = min(div_dates + [today]) - dt.timedelta(days=10)
+    fxs = fx_series(start)
+    fx_now = num(fxs.iloc[-1]) if len(fxs) else None
+    fx_by_date = {d.isoformat(): fx_on(fxs, d) for d in div_dates}
+
+    # 기존 값 유지 (이번에 실패한 종목은 이전 값 사용)
+    prev_path = DATA / "prices.json"
+    if prev_path.exists():
+        prev = json.loads(prev_path.read_text(encoding="utf-8"))
+        for sym, v in (prev.get("tickers") or {}).items():
+            if sym in tickers and (sym not in out_tickers or out_tickers[sym]["price"] is None):
+                out_tickers[sym] = v
+        if fx_now is None:
+            fx_now = prev.get("fx")
+
+    out = {
+        "updated": dt.datetime.now(KST).isoformat(timespec="minutes"),
+        "fx": fx_now,
+        "fx_by_date": fx_by_date,
+        "tickers": out_tickers,
+    }
+    prev_path.write_text(json.dumps(out, ensure_ascii=False, indent=1), encoding="utf-8")
+
+    # 자산 스냅샷 (물가 방어 차트용)
+    stocks = 0.0
+    holdings = list(load_yaml("holdings.yml").get("holdings") or [])
+    acc = load_yaml("accounts.yml")
+    holdings += list(acc.get("pension") or []) + list(acc.get("isa") or [])
+    for h in holdings:
+        t = out_tickers.get(str(h["ticker"]))
+        if not t or t.get("price") is None:
+            continue
+        v = float(h.get("shares") or 0) * t["price"]
+        stocks += v * (fx_now or 0) if t.get("currency") == "USD" else v
+    cash = cash_total(today)
+
+    hp = DATA / "history.csv"
+    rows = []
+    if hp.exists():
+        with hp.open(encoding="utf-8") as f:
+            rows = [r for r in csv.DictReader(f) if r["date"] != today.isoformat()]
+    rows.append({"date": today.isoformat(), "stocks_krw": round(stocks), "cash_krw": round(cash),
+                 "total_krw": round(stocks + cash)})
+    with hp.open("w", encoding="utf-8", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=["date", "stocks_krw", "cash_krw", "total_krw"])
+        w.writeheader()
+        w.writerows(rows)
+    print(f"환율 {fx_now}, 주식 {stocks:,.0f}원, 현금성 {cash:,.0f}원")
+
+
+if __name__ == "__main__":
+    main()

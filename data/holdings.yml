@@ -1,0 +1,43 @@
+# 미국 직접보유 종목 (토스증권)
+#   ticker   : 미국 티커
+#   name     : 화면에 보일 이름
+#   shares   : 보유 수량 (소수점 그대로)
+#   cost_krw : 총 매수금액(원) = 토스 평가금 - 손익
+#   pay_months: (선택) 증권사 실제 입금월 [1~12]. 비워두면 최근 1년 배당 기록으로 자동 추정
+# 추가 매수하면 shares 와 cost_krw 만 고치면 됩니다.
+
+holdings:
+  - ticker: KO
+    name: 코카콜라
+    shares: 0.03266
+    cost_krw: 3120
+
+  - ticker: TSLA
+    name: 테슬라
+    shares: 0.006584
+    cost_krw: 1935
+
+  - ticker: DIVO
+    name: DIVO
+    shares: 0.467421
+    cost_krw: 28602
+
+  - ticker: QQQM
+    name: QQQM
+    shares: 0.002787
+    cost_krw: 964
+
+  - ticker: SCHD
+    name: SCHD
+    shares: 0.608767
+    cost_krw: 28601
+
+  - ticker: SPYI
+    name: SPYI
+    shares: 0.422436
+    cost_krw: 28603
+
+  - ticker: VOO
+    name: VOO
+    shares: 0.099337
+    cost_krw: 93659

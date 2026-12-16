@@ -1,0 +1,28 @@
+# 예금 · 적금 · 현금
+# 사이트의 "예금 · 적금 · 현금" 칸에서 고치고 💾 저장을 누르면 이 파일이 자동으로 바뀝니다.
+#
+# cash   : name, balance(원), rate(연 %), tax_free(비과세 여부)
+# savings: name, monthly(월 납입), balance(현재 잔액, 비우면 납입 회차로 자동 계산),
+#          start / maturity(YYYY-MM-DD), rate(연 %), gov_monthly(정부지원금/월),
+#          tax_free(비과세면 true, 아니면 이자소득세 15.4% 차감)
+
+cash: []
+
+savings:
+  - name: 청년미래저축
+    monthly: 100000
+    balance: 700000
+    start: "2026-08-03"
+    maturity: "2029-08-03"
+    rate: 6
+    gov_monthly: 0
+    tax_free: false
+
+  - name: 청년내일저축
+    monthly: 100000
+    balance: 500000
+    start: "2026-08-24"
+    maturity: "2029-08-24"
+    rate: 2
+    gov_monthly: 300000
+    tax_free: false
