@@ -163,7 +163,6 @@ If it is not such a screen, reply {"dividend":false}.`;
 async function fetchImage(a, dbg) {
   // 1) 디스코드 미디어 프록시로 줄인 이미지(jpeg/png 요청) → 2) 원본
   const tries = [];
-  if (a.proxy_url && a.width > 720) tries.push(a.proxy_url + (a.proxy_url.includes('?') ? '&' : '?') + `width=720&height=${Math.round(a.height * 720 / a.width)}`);
   tries.push(a.url);
   for (const url of tries) {
     const r = await fetch(url, { headers: { Accept: 'image/jpeg,image/png;q=0.9' } });
@@ -199,10 +198,14 @@ async function readImage(env, a, tickers, mdate, dbg = {}) {
     } catch (e) { dbg.attempts.push({ model, error: String(e).slice(0, 160) }); res = null; }
   }
   if (!res) throw new Error('AI 인식 실패: ' + JSON.stringify(dbg.attempts));
-  const txt = String(res?.response ?? res?.description ?? res?.result?.response ?? JSON.stringify(res));
-  dbg.raw = txt;
+  // 모델이 JSON 을 이미 객체로 돌려주는 경우와 글로 돌려주는 경우 모두 처리
+  const out = res?.response ?? res?.description ?? res?.result?.response ?? res;
   let j = {};
-  try { j = JSON.parse((txt.match(/\{[\s\S]*\}/) || ['{}'])[0]); } catch (e) { /* 아래에서 거절 */ }
+  if (out && typeof out === 'object') { j = out; dbg.raw = JSON.stringify(out); }
+  else {
+    const txt = String(out); dbg.raw = txt;
+    try { j = JSON.parse((txt.match(/\{[\s\S]*\}/) || ['{}'])[0]); } catch (e) { /* 아래에서 거절 */ }
+  }
   dbg.parsed = j;
   if (!j.dividend) return null;
   const ticker = String(j.ticker || '').toUpperCase();
