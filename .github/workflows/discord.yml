@@ -1,0 +1,53 @@
+name: 디스코드 배당 기록
+on:
+  schedule:
+    - cron: '*/5 * * * *'       # 5분마다 디스코드 확인 (GitHub 사정으로 조금 늦을 수 있음)
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'scripts/discord_ingest.py'
+      - '.github/workflows/discord.yml'
+permissions:
+  contents: write
+  actions: write
+concurrency:
+  group: discord-ingest
+  cancel-in-progress: false
+jobs:
+  ingest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: main
+      - uses: actions/setup-python@v7.1.0
+        with:
+          python-version: '3.12'
+      - name: OCR 설치
+        run: |
+          if ! tesseract --list-langs 2>/dev/null | grep -qx kor; then
+            sudo apt-get install -y -qq tesseract-ocr tesseract-ocr-kor || (sudo apt-get update -qq && sudo apt-get install -y -qq tesseract-ocr tesseract-ocr-kor)
+          fi
+      - run: pip install requests Pillow pyyaml
+      - id: ingest
+        run: python scripts/discord_ingest.py
+        env:
+          DISCORD_BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
+          DISCORD_CHANNEL_ID: ${{ secrets.DISCORD_CHANNEL_ID }}
+          DISCORD_OWNER_ID: ${{ secrets.DISCORD_OWNER_ID }}
+      - name: 새 기록이 있으면 환율 반영 후 저장
+        if: steps.ingest.outputs.added != '0' && steps.ingest.outputs.added != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          pip install yfinance pandas
+          python scripts/update_prices.py || true
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898283+github-actions[bot]@users.noreply.github.com'
+          git add data/
+          git diff --cached --quiet || git commit -m '디스코드 배당 기록'
+          git pull --rebase origin main
+          git push
+          gh workflow run pages.yml --ref main

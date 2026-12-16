@@ -133,9 +133,38 @@ def cash_total(today: dt.date) -> float:
     return total
 
 
+def auto_buys(fxs: pd.Series, today: dt.date) -> list[dict]:
+    """settings.yml 의 auto_buys → 미국 거래일마다 시가·환율로 산 것으로 추정한 기록."""
+    plans = load_yaml("settings.yml").get("auto_buys") or []
+    as_of = load_yaml("holdings.yml").get("as_of")
+    as_of = dt.date.fromisoformat(str(as_of)) if as_of else None
+    rows = []
+    for p in plans:
+        sym, amt = str(p["ticker"]), float(p.get("amount_krw") or 0)
+        start = dt.date.fromisoformat(str(p["start"]))
+        if as_of and as_of > start:
+            start = as_of  # 캡처 수량에 이미 포함된 매수는 제외
+        end = dt.date.fromisoformat(str(p["end"])) if p.get("end") else today
+        if amt <= 0 or start > end:
+            continue
+        h = yf.Ticker(sym).history(start=start.isoformat(), end=(end + dt.timedelta(days=1)).isoformat(), auto_adjust=False)
+        for idx, r in h.iterrows():
+            d = pd.Timestamp(idx).date()
+            price = num(r.get("Open")) or num(r.get("Close"))
+            fx = fx_on(fxs, d)
+            if not price or not fx or d < start or d > end:
+                continue
+            rows.append({"date": d.isoformat(), "ticker": sym, "amount_krw": round(amt),
+                         "price_usd": round(price, 4), "fx": round(fx, 2), "shares": round(amt / fx / price, 8)})
+    rows.sort(key=lambda r: (r["date"], r["ticker"]))
+    return rows
+
+
 def main() -> None:
     today = dt.datetime.now(KST).date()
     tickers = all_tickers()
+    for p in load_yaml("settings.yml").get("auto_buys") or []:
+        tickers.setdefault(str(p["ticker"]), str(p["ticker"]))
 
     out_tickers = {}
     for sym, name in tickers.items():
@@ -155,7 +184,8 @@ def main() -> None:
                     div_dates.append(dt.date.fromisoformat(row["date"].strip()))
                 except Exception:
                     pass
-    start = min(div_dates + [today]) - dt.timedelta(days=10)
+    ab_starts = [dt.date.fromisoformat(str(p["start"])) for p in load_yaml("settings.yml").get("auto_buys") or []]
+    start = min(div_dates + ab_starts + [today]) - dt.timedelta(days=10)
     fxs = fx_series(start)
     fx_now = num(fxs.iloc[-1]) if len(fxs) else None
     fx_by_date = {d.isoformat(): fx_on(fxs, d) for d in div_dates}
@@ -178,11 +208,27 @@ def main() -> None:
     }
     prev_path.write_text(json.dumps(out, ensure_ascii=False, indent=1), encoding="utf-8")
 
+    # 자동 매수 기록
+    ab = []
+    try:
+        ab = auto_buys(fxs, today)
+    except Exception as e:
+        print(f"자동 매수 계산 실패: {e}")
+    with (DATA / "autobuys.csv").open("w", encoding="utf-8", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=["date", "ticker", "amount_krw", "price_usd", "fx", "shares"])
+        w.writeheader()
+        w.writerows(ab)
+    extra: dict[str, float] = {}
+    for r in ab:
+        extra[r["ticker"]] = extra.get(r["ticker"], 0.0) + r["shares"]
+
     # 자산 스냅샷 (물가 방어 차트용)
     stocks = 0.0
     holdings = list(load_yaml("holdings.yml").get("holdings") or [])
     acc = load_yaml("accounts.yml")
     holdings += list(acc.get("pension") or []) + list(acc.get("isa") or [])
+    for sym, sh in extra.items():
+        holdings.append({"ticker": sym, "shares": sh})
     for h in holdings:
         t = out_tickers.get(str(h["ticker"]))
         if not t or t.get("price") is None:

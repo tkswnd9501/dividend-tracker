@@ -82,6 +82,12 @@
   </section>
 
   <section class="card">
+    <h2>🔁 매일 자동 매수 <span class="h-sub">토스 주식 모으기</span></h2>
+    <div id="autoBuys"></div>
+    <p class="note">미국 거래일마다 설정 금액을 그날 시가·환율로 샀다고 보고 보유 수량에 자동으로 더해요(실제 체결가와 조금 다를 수 있음). 토스 잔고로 수량을 새로 맞출 때는 holdings.yml 의 shares·cost_krw 와 as_of 날짜를 함께 고치세요. 계획은 data/settings.yml 의 auto_buys 에서 바꿉니다.</p>
+  </section>
+
+  <section class="card">
     <h2>연금저축 · ISA</h2>
     <div class="table-wrap"><table id="tblAccounts"></table></div>
     <p class="note">수량은 data/accounts.yml 에서 고치면 됩니다. 시세는 자동으로 업데이트됩니다.</p>
@@ -124,7 +130,7 @@
   <section class="card">
     <h2>배당 기록</h2>
     <div class="table-wrap"><table id="tblDividends"></table></div>
-    <p class="note">기록 추가는 <a id="editDivLink" target="_blank" rel="noopener">data/dividends.csv</a> 편집 (형식: 날짜,종목,세후금액,통화(KRW/USD),세전금액,재매수종목,매수수량,매수가USD,메모 · 달러 수령분은 수령일 환율로 원화 환산)</p>
+    <p class="note">💬 디스코드 채널에 토스 배당 상세 화면 스크린샷이나 알림 문구(또는 <code>2026-12-15 SCHD 0.12 세전 0.14</code>)를 올리면 5분 안에 자동으로 기록돼요. 직접 고치려면 <a id="editDivLink" target="_blank" rel="noopener">data/dividends.csv</a> 편집 (형식: 날짜,종목,세후금액,통화(KRW/USD),세전금액,재매수종목,매수수량,매수가USD,메모 · 달러 수령분은 수령일 환율로 원화 환산)</p>
   </section>
 
   <p class="foot">예측은 가정에 기반한 추정치이며 실제 결과와 다를 수 있습니다.</p>

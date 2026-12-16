@@ -69,9 +69,9 @@ function parseCSV(text) {
 }
 
 async function loadAll() {
-  const [h, a, as, st, p, d, hist] = await Promise.all([
+  const [h, a, as, st, p, d, hist, ab] = await Promise.all([
     'data/holdings.yml', 'data/accounts.yml', 'data/assets.yml', 'data/settings.yml',
-    'data/prices.json', 'data/dividends.csv', 'data/history.csv'].map(loadText));
+    'data/prices.json', 'data/dividends.csv', 'data/history.csv', 'data/autobuys.csv'].map(loadText));
   const assetsRemote = normAssets(yml(as));
   let assets = assetsRemote;
   const local = localStorage.getItem(ASSETS_KEY);
@@ -84,7 +84,14 @@ async function loadAll() {
     prices: p ? JSON.parse(p) : { tickers: {} },
     dividends: parseCSV(d),
     history: parseCSV(hist),
+    autobuys: parseCSV(ab).map((r) => ({ ...r, amount_krw: +r.amount_krw, shares: +r.shares, price_usd: +r.price_usd, fx: +r.fx })),
   };
+  // 자동 매수분을 보유 수량에 더하기
+  S.autobuys.forEach((r) => {
+    let pos = S.holdings.find((x) => x.ticker === r.ticker);
+    if (!pos) { pos = normPos({ ticker: r.ticker, name: r.ticker, shares: 0, cost_krw: 0 }); S.holdings.push(pos); }
+    pos.shares += r.shares; pos.cost_krw = (pos.cost_krw || 0) + r.amount_krw; pos.autoShares = (pos.autoShares || 0) + r.shares;
+  });
   S.pension = (S.accounts.pension || []).map((x) => normPos({ ...x, account: '연금저축' }));
   S.isa = (S.accounts.isa || []).map((x) => normPos({ ...x, account: 'ISA' }));
 }
@@ -189,7 +196,7 @@ function render() {
 
   renderGoals(C); renderTax(C); renderHistory(C); renderAssets();
   renderHoldings(C); renderAccounts(C); renderMonthly(C); renderReceived(C);
-  setupProjection(C); renderDividends(C);
+  setupProjection(C); renderDividends(C); renderAutobuys();
   $('#editDivLink').href = `https://github.com/${CFG.owner}/${CFG.repo}/edit/${CFG.branch}/data/dividends.csv`;
 }
 
@@ -325,7 +332,7 @@ function posTable(rows, { taxed }) {
   const cost = rows.reduce((a, x) => a + (x.cost_krw || 0), 0), val = sum('value'), g = val - cost;
   return `<thead><tr><th>종목</th><th>수량</th><th>현재가</th><th>평가금</th><th>손익</th><th>배당률</th><th>연 배당${taxed ? '(세후)' : ''}</th><th>비중</th><th>지급월</th></tr></thead>
   <tbody>${rows.sort((a, b) => (b.value || 0) - (a.value || 0)).map((x) => `<tr>
-    <td class="tk">${esc(x.ticker)}<small>${esc(x.name || x.t?.name || '')}${x.account ? ' · ' + x.account : ''}</small></td>
+    <td class="tk">${esc(x.ticker)}<small>${esc(x.name || x.t?.name || '')}${x.account ? ' · ' + x.account : ''}${x.autoShares ? ' · 자동 +' + (+x.autoShares.toFixed(6)) + '주' : ''}</small></td>
     <td>${+x.shares.toFixed(6)}</td>
     <td>${x.price == null ? '-' : x.usd ? '$' + x.price.toFixed(2) : n0(x.price)}${x.t?.prev_close ? `<br><small class="${cls(x.price - x.t.prev_close)}">${pct((x.price / x.t.prev_close - 1) * 100, 2)}</small>` : ''}</td>
     <td>${won(x.value)}</td>
@@ -470,6 +477,22 @@ function renderDividends(C) {
       <td>${r.reinvest_ticker ? `${esc(r.reinvest_ticker)} ${esc(r.reinvest_qty)}주${r.reinvest_price_usd ? ' @$' + esc(r.reinvest_price_usd) : ''}` : '-'}</td><td style="text-align:left">${esc(r.memo)}</td></tr>`;
   }).join('')}</tbody><tfoot><tr><td>합계</td><td></td><td></td><td></td><td>${won(C.receivedTotal)}</td><td></td><td></td></tr></tfoot>`
     : '<tbody><tr><td class="empty">아직 기록이 없어요.</td></tr></tbody>';
+}
+
+/* 자동 매수 */
+function renderAutobuys() {
+  const plans = set().auto_buys || [], rows = S.autobuys || [];
+  if (!plans.length) { $('#autoBuys').innerHTML = '<div class="empty">data/settings.yml 의 auto_buys 에 자동 매수 계획을 적으면 기록돼요.</div>'; return; }
+  const by = {};
+  rows.forEach((r) => { const b = by[r.ticker] = by[r.ticker] || { n: 0, krw: 0, sh: 0 }; b.n++; b.krw += r.amount_krw; b.sh += r.shares; });
+  const sum = rows.reduce((a, r) => a + r.amount_krw, 0);
+  $('#autoBuys').innerHTML = `<div class="table-wrap"><table><thead><tr><th>종목</th><th>하루</th><th>시작</th><th>횟수</th><th>누적 금액</th><th>누적 수량</th><th>현재 가치</th></tr></thead><tbody>${plans.map((p) => {
+    const b = by[p.ticker] || { n: 0, krw: 0, sh: 0 }, t = tinfo(p.ticker);
+    const val = t?.price ? b.sh * t.price * (t.currency === 'USD' ? (fx() || 0) : 1) : null;
+    return `<tr><td class="tk">${esc(p.ticker)}${p.end ? '<small>종료 ' + esc(dstr(p.end)) + '</small>' : ''}</td><td>${won(+p.amount_krw)}</td><td>${esc(dstr(p.start))}</td><td>${b.n}회</td><td>${won(b.krw)}</td><td>${+b.sh.toFixed(6)}</td><td class="${cls((val ?? b.krw) - b.krw)}">${won(val)}</td></tr>`;
+  }).join('')}</tbody><tfoot><tr><td>합계</td><td>${won(plans.filter((p) => !p.end).reduce((a, p) => a + (+p.amount_krw || 0), 0))}</td><td></td><td></td><td>${won(sum)}</td><td></td><td></td></tr></tfoot></table></div>
+  ${rows.length ? `<details class="growth"><summary>최근 매수 내역 (${rows.length}건)</summary><div class="table-wrap"><table><thead><tr><th>날짜(미국)</th><th>종목</th><th>금액</th><th>시가</th><th>환율</th><th>수량</th></tr></thead><tbody>${rows.slice(-40).reverse().map((r) =>
+    `<tr><td>${esc(r.date)}</td><td class="tk">${esc(r.ticker)}</td><td>${won(r.amount_krw)}</td><td>$${r.price_usd.toFixed(2)}</td><td>${n0(r.fx)}</td><td>${+r.shares.toFixed(8)}</td></tr>`).join('')}</tbody></table></div></details>` : ''}`;
 }
 
 /* ───────── GitHub 연동 ───────── */

@@ -35,7 +35,7 @@ jobs:
       - run: |
           git config user.name 'github-actions[bot]'
           git config user.email '41898283+github-actions[bot]@users.noreply.github.com'
-          git add data/prices.json data/history.csv
+          git add data/prices.json data/history.csv data/autobuys.csv
           git diff --cached --quiet || git commit -m '시세 업데이트'
           git pull --rebase origin main
           git push
