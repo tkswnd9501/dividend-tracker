@@ -1,8 +1,10 @@
 # 목표 · 세율 · 물가 · 복리 예측 기본값
 
 goals:
-  monthly_dividend_krw: 100000      # 월 배당 목표 (세후)
-  total_assets_krw: 10000000        # 총 자산 목표
+  monthly_dividend_krw: [1000000, 3000000, 5000000]   # 월 배당 목표 (세후, 여러 개 가능)
+
+birth_year: 1995                    # 나이 표시용 (예상 도달 "2035년 (40세)")
+pension_start_age: 55               # 연금저축 수령 시작 나이
 
 withholding_pct: 15                 # 미국 배당 원천징수율
 
@@ -17,6 +19,7 @@ projection:
   price_growth_mode: same           # same(배당성장률과 동일) | zero(주가 고정) | custom(직접 입력)
   custom_price_growth_pct: 5
   dividend_growth_cap_pct: 10       # 종목별 배당성장률 기본값 상한
+  pv_inflation_pct: 2.5             # 목표 '현재가치 기준' 계산용 물가
 
 # 토스 주식 모으기 (매일 자동 소수점 매수)
 # 미국 거래일마다 amount_krw 만큼 그날 시가·환율로 샀다고 보고 수량을 자동으로 더합니다(추정치).

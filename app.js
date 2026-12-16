@@ -207,40 +207,74 @@ function render() {
   $('#sMonthly').textContent = won(C.annualNet / 12);
   $('#sReceived').textContent = won(C.receivedTotal);
 
-  renderGoals(C); renderTax(C); renderHistory(C); renderAssets();
+  renderHistory(C); renderAssets();
   renderHoldings(C); renderAccounts(C); renderMonthly(C); renderReceived(C);
   setupProjection(C); renderDividends(C); renderAutobuys();
   $('#editDivLink').href = `https://github.com/${CFG.owner}/${CFG.repo}/edit/${CFG.branch}/data/dividends.csv`;
 }
 
-function goalRow(title, cur, goal, fmt = won) {
-  const p = goal ? Math.min(100, cur / goal * 100) : 0;
-  return `<div class="goal"><div class="g-top"><span>${title}</span><b>${pct(goal ? cur / goal * 100 : 0, 1, false)}</b></div>
-    <div class="bar"><i style="width:${p}%"></i></div>
-    <div class="g-sub">${fmt(cur)} / ${fmt(goal)} · 남은 금액 ${fmt(Math.max(0, goal - cur))}</div></div>`;
+const wonSign = (v) => (v == null || !isFinite(v)) ? '-' : '₩' + Math.round(v).toLocaleString('ko-KR');
+const yAge = (r) => r ? `${r.year}년${r.age ? ` (${r.age}세)` : ''}` : null;
+// 지금 쓸 수 있는 월 배당(세후): 미국주식 세후 + ISA(9.9%) + 연금저축(수령 나이 이후만)
+function currentUsableMonthly(C) {
+  const birth = +set().birth_year || null, age = birth ? +todayStr().slice(0, 4) - birth : null, penAge = +set().pension_start_age || 55;
+  let v = 0;
+  C.all.forEach((x) => {
+    if (!x.account) v += x.annualNet;
+    else if (x.account === 'ISA') v += x.annualGross * (1 - 0.099);
+    else if (age == null || age >= penAge) v += x.annualGross * (1 - pensionTax(age || penAge, x.annualGross));
+  });
+  return v / 12;
 }
-function renderGoals(C) {
+function renderGoals(C, sim) {
+  if (!sim) return;
   const gl = set().goals || {};
-  let h = '';
-  if (gl.monthly_dividend_krw) h += goalRow('월 배당 (세후)', C.annualNet / 12, +gl.monthly_dividend_krw);
-  if (gl.total_assets_krw) h += goalRow('총 자산', C.total, +gl.total_assets_krw, big);
-  $('#goals').innerHTML = h || '<div class="empty">data/settings.yml 의 goals 에 목표를 적어주세요.</div>';
+  const goals = [].concat(gl.monthly_dividend_krw || []).map(Number).filter(Boolean);
+  const pv = ((set().projection || {}).pv_inflation_pct ?? 2.5) / 100;
+  const cur = currentUsableMonthly(C);
+  const yrs = sim.length;
+  const rows = goals.map((g) => {
+    const hit = sim.find((r) => r.monthly >= g);
+    const hitPv = sim.find((r) => r.monthly / Math.pow(1 + pv, r.y) >= g);
+    const p = Math.min(100, cur / g * 100);
+    const label = g % 10000 === 0 ? `월 ${(g / 10000).toLocaleString('ko-KR')}만원` : `월 ${won(g)}`;
+    return `<div class="goal"><div class="g-top"><b>${label}</b><span>${(cur / g * 100).toFixed(1)}%</span></div>
+      <div class="bar"><i style="width:${p}%"></i></div>
+      <div class="g-sub">예상 도달 <b>${yAge(hit) || yrs + '년 내 미도달'}</b> · 현재가치 기준 ${yAge(hitPv) || yrs + '년 내 미도달'}</div></div>`;
+  }).join('');
+  const penAge = +set().pension_start_age || 55, birth = +set().birth_year;
+  $('#goals').innerHTML = `<div class="goal-now">현재 월 배당 (세후) <b>${wonSign(cur)}</b></div>
+    ${rows || '<div class="empty">data/settings.yml 의 goals.monthly_dividend_krw 에 목표를 적어주세요.</div>'}
+    <p class="note">미국주식 + 연금저축 + ISA 합산, 아래 예측 설정 기준. 현재가치 기준은 물가 ${(pv * 100).toFixed(1)}% 반영. 연금저축은 ${penAge}세${birth ? `(${birth + penAge}년)` : ''}부터 수령 가능해 그 전에는 합계에서 뺍니다. 세금: 미국주식 배당은 원천징수 ${set().withholding_pct ?? 15}%를 뗀 금액으로 재투자, 연금·ISA 계좌 안 분배금은 과세이연으로 전액 재투자하고 꺼내 쓸 때 연금소득세(5.5~3.3%, 연 1,500만 원 초과 16.5%)·ISA 9.9%를 뺍니다.</p>`;
 }
 
-function renderTax(C) {
-  const LIMIT = 20000000;
-  const divGross = C.us.reduce((a, x) => a + x.annualGross, 0);
+function renderTax(C, sim) {
+  if (!sim) return;
+  const LIMIT = 20000000, WARN = 15000000;
+  const Y = todayStr().slice(0, 4), M = +todayStr().slice(5, 7);
   const interest = S.assets.cash.filter((c) => !c.tax_free).reduce((a, c) => a + calcCash(c).annualInterest, 0)
     + S.assets.savings.filter((s) => !s.tax_free).reduce((a, s) => a + calcSaving(s).balance * (+s.rate || 0) / 100, 0);
   const other = +S.accounts.other_financial_income_krw || 0;
-  const total = divGross + interest + other;
-  const y = todayStr().slice(0, 4);
-  const thisYear = C.received.filter((r) => (r.date || '').startsWith(y)).reduce((a, r) => a + r.grossKrw, 0);
-  const p = Math.min(100, total / LIMIT * 100);
-  $('#taxBar').innerHTML = `<div class="goal"><div class="g-top"><span>연간 예상 금융소득 (세전)</span><b>${big(total)}</b></div>
-    <div class="bar ${total > LIMIT ? 'warn' : ''}"><i style="width:${p}%"></i></div>
-    <div class="g-sub">한도까지 ${big(Math.max(0, LIMIT - total))} 여유 · 배당 ${won(divGross)} + 이자 ${won(interest)}${other ? ' + 기타 ' + won(other) : ''}</div>
-    <div class="g-sub">${y}년 실제 수령 배당(세전) ${won(thisYear)}</div></div>`;
+  // 올해 받은 배당(세전, 일반계좌) + 남은 달 예상
+  const received = C.received.filter((r) => (r.date || '').startsWith(Y)).reduce((a, r) => a + r.grossKrw, 0);
+  const grossMonths = Array(12).fill(0);
+  C.us.forEach((x) => x.months.forEach((v, i) => { grossMonths[i] += x.usd ? v / (1 - wht()) : v; }));
+  const recvThisMonth = C.received.filter((r) => (r.date || '').startsWith(`${Y}-${String(M).padStart(2, '0')}`)).reduce((a, r) => a + r.grossKrw, 0);
+  let remain = grossMonths.slice(M).reduce((a, v) => a + v, 0) + Math.max(0, grossMonths[M - 1] - recvThisMonth);
+  remain += (interest + other) * (12 - M + 1) / 12;
+  const total = received + remain;
+  const state = total > LIMIT ? ['❗', '종합과세', 'bad'] : total > WARN ? ['⚠️', '주의', 'warn'] : ['✅', '여유', 'ok'];
+  const flat = interest + other;
+  const over = (lim) => sim.find((r) => r.usGross + flat > lim);
+  const yrs = sim.length;
+  $('#taxBar').innerHTML = `<div class="tax-top"><b>${Y}년 금융소득 (세전)</b><span class="tax-state ${state[2]}">${state[0]} ${state[1]}</span></div>
+    <div class="bar tax"><i style="width:${Math.min(100, received / LIMIT * 100)}%"></i><i class="light" style="width:${Math.min(100 - Math.min(100, received / LIMIT * 100), remain / LIMIT * 100)}%"></i><s style="left:${WARN / LIMIT * 100}%"></s></div>
+    <div class="g-sub">받은 금액 <b>${wonSign(received)}</b> &nbsp; 남은 예상 <b>${wonSign(remain)}</b></div>
+    <div class="g-sub">올해 합계 예상 <b>${wonSign(total)}</b> / 2,000만 (${(total / LIMIT * 100).toFixed(1)}%)</div>
+    <div class="tax-boxes">
+      <div class="tbox"><small>1,500만 원 넘는 해 (주의)</small><b>${yAge(over(WARN)) || yrs + '년 내 없음'}</b></div>
+      <div class="tbox"><small>2,000만 원 넘는 해 (종합과세)</small><b>${yAge(over(LIMIT)) || yrs + '년 내 없음'}</b></div>
+    </div>`;
 }
 
 function renderHistory(C) {
@@ -433,51 +467,84 @@ function saveProj() {
     custom: +$('#pCustom').value, monthly: +$('#pMonthly').value, ticker: $('#pTicker').value, growth }));
   runProjection();
 }
-function runProjection() {
-  const st = projState(), C = S.C;
-  $('#pCustomWrap').style.display = st.mode === 'custom' ? '' : 'none';
-  const fxIn = +$('#pFx').value || fx() || 0, tax = (+$('#pWht').value || 0) / 100;
-  const contrib = (+$('#pMonthly').value || 0) * 12, cT = $('#pTicker').value;
-  const growthOf = (t) => { const el = document.querySelector(`[data-g="${CSS.escape(t)}"]`); return el ? (+el.value || 0) / 100 : 0; };
-  // 포지션 (같은 종목은 계좌별로 따로)
+// 예측 입력값: 화면 입력(있으면) → 저장값 → settings.yml 순
+function defGrowth(t, cap) { const c = tinfo(t)?.div_cagr_5y; return c == null ? 5 : Math.min(cap, Math.round(c * 1000) / 10); }
+function projParams(fromDom = false) {
+  const st = projState();
+  const g = (t) => {
+    const el = fromDom && document.querySelector(`[data-g="${CSS.escape(t)}"]`);
+    return (el ? +el.value : (st.growth[t] ?? defGrowth(t, st.cap))) / 100;
+  };
+  if (fromDom) Object.assign(st, { fx: +$('#pFx').value || fx() || 0, wht: +$('#pWht').value || 0, mode: $('#pMode').value,
+    custom: +$('#pCustom').value || 0, monthly: +$('#pMonthly').value || 0, ticker: $('#pTicker').value });
+  st.growthOf = g;
+  return st;
+}
+// 연금소득세: 55~69세 5.5%, 70~79세 4.4%, 80세~ 3.3%, 연 1,500만 원 초과 시 16.5%
+function pensionTax(age, annual) { return annual > 15000000 ? 0.165 : age >= 80 ? 0.033 : age >= 70 ? 0.044 : 0.055; }
+function simulate(st) {
+  const C = S.C, Y0 = +todayStr().slice(0, 4), birth = +set().birth_year || null, penAge = +set().pension_start_age || 55;
+  const tax = (st.wht || 0) / 100, contrib = (st.monthly || 0) * 12, cT = st.ticker;
   const pos = C.all.map((x) => {
-    const t = x.t || {}; const usd = x.usd;
-    return { ticker: x.ticker, V: x.price != null ? x.shares * x.price * (usd ? fxIn : 1) : 0, y: x.price ? (t.ttm_dps || 0) / x.price : 0,
-      tax: x.account ? 0 : (usd ? tax : 0), gd: growthOf(x.ticker) };
+    const t = x.t || {};
+    const kind = x.account === 'ISA' ? 'isa' : x.account ? 'pension' : 'us';
+    return { ticker: x.ticker, kind, V: x.price != null ? x.shares * x.price * (x.usd ? st.fx : 1) : 0,
+      y: x.price ? (t.ttm_dps || 0) / x.price : 0, tax: kind === 'us' && x.usd ? tax : 0, gd: st.growthOf(x.ticker) };
   });
-  if (!pos.some((p) => p.ticker === cT)) {
+  if (!pos.some((p) => p.ticker === cT && p.kind === 'us')) {
     const t = tinfo(cT) || {};
-    pos.push({ ticker: cT, V: 0, y: t.price ? (t.ttm_dps || 0) / t.price : 0, tax: (t.currency || 'USD') === 'USD' ? tax : 0, gd: growthOf(cT) });
+    pos.push({ ticker: cT, kind: 'us', V: 0, y: t.price ? (t.ttm_dps || 0) / t.price : 0, tax: (t.currency || 'USD') === 'USD' ? tax : 0, gd: st.growthOf(cT) });
   }
-  const target = pos.find((p) => p.ticker === cT && p.tax > 0) || pos.find((p) => p.ticker === cT);
-  const gp = (p) => st.mode === 'same' ? p.gd : st.mode === 'zero' ? 0 : (+$('#pCustom').value || 0) / 100;
-  const years = st.years, labels = [], totals = [], divs = [], principal = [];
-  let paidIn = C.stocks;
-  for (let y = 1; y <= years; y++) {
-    let yearDiv = 0;
+  const target = pos.find((p) => p.ticker === cT && p.kind === 'us');
+  // 매일 자동 매수(진행 중인 계획): 1년 약 252 거래일
+  const autoYear = {};
+  (set().auto_buys || []).filter((a) => !a.end).forEach((a) => {
+    const t = String(a.ticker); autoYear[t] = (autoYear[t] || 0) + (+a.amount_krw || 0) * 252;
+    if (!pos.some((p) => p.ticker === t && p.kind === 'us')) {
+      const ti = tinfo(t) || {};
+      pos.push({ ticker: t, kind: 'us', V: 0, y: ti.price ? (ti.ttm_dps || 0) / ti.price : 0, tax: (ti.currency || 'USD') === 'USD' ? tax : 0, gd: st.growthOf(t) });
+    }
+  });
+  const autoTotal = Object.values(autoYear).reduce((a, v) => a + v, 0);
+  const gp = (p) => st.mode === 'same' ? p.gd : st.mode === 'zero' ? 0 : (st.custom || 0) / 100;
+  const out = []; let paidIn = C.stocks;
+  for (let y = 1; y <= st.years; y++) {
+    const r = { y, year: Y0 + y, age: birth ? Y0 + y - birth : null, usGross: 0, usNet: 0, isa: 0, pension: 0 };
     pos.forEach((p) => {
-      const d = p.V * p.y * (1 - p.tax); yearDiv += d;
-      p.V = p.V * (1 + gp(p)) + d + (p === target ? contrib : 0);
+      const gross = p.V * p.y, d = gross * (1 - p.tax);
+      if (p.kind === 'us') { r.usGross += gross; r.usNet += d; } else r[p.kind] += gross;
+      p.V = p.V * (1 + gp(p)) + d + (p === target ? contrib : 0) + (p.kind === 'us' ? (autoYear[p.ticker] || 0) : 0);   // 전액 재투자
       p.y = p.y * (1 + p.gd) / (1 + gp(p));
     });
-    paidIn += contrib;
-    labels.push(y + '년'); totals.push(Math.round(pos.reduce((a, p) => a + p.V, 0))); divs.push(Math.round(yearDiv / 12)); principal.push(Math.round(paidIn));
+    paidIn += contrib + autoTotal;
+    const penOk = r.age == null || r.age >= penAge;
+    r.usable = r.usNet + r.isa * (1 - 0.099) + (penOk ? r.pension * (1 - pensionTax(r.age || penAge, r.pension)) : 0);
+    r.monthly = r.usable / 12; r.total = pos.reduce((a, p) => a + p.V, 0); r.principal = paidIn;
+    out.push(r);
   }
+  return out;
+}
+function runProjection() {
+  const st = projParams(true);
+  $('#pCustomWrap').style.display = st.mode === 'custom' ? '' : 'none';
+  const sim = simulate(st);
+  const labels = sim.map((r) => r.year + (r.age ? ` (${r.age}세)` : ''));
   if (charts.chProjection) charts.chProjection.destroy();
   charts.chProjection = new Chart($('#chProjection'), {
     data: { labels, datasets: [
-      { type: 'line', label: '총 평가액', data: totals, borderColor: '#3182f6', backgroundColor: 'rgba(49,130,246,.08)', fill: true, pointRadius: 0, tension: .2, yAxisID: 'y' },
-      { type: 'line', label: '투자 원금', data: principal, borderColor: '#adb5bd', borderDash: [4, 4], pointRadius: 0, yAxisID: 'y' },
-      { type: 'bar', label: '월 배당(세후)', data: divs, backgroundColor: 'rgba(18,184,134,.55)', yAxisID: 'y2' },
+      { type: 'line', label: '총 평가액', data: sim.map((r) => Math.round(r.total)), borderColor: '#3182f6', backgroundColor: 'rgba(49,130,246,.08)', fill: true, pointRadius: 0, tension: .2, yAxisID: 'y' },
+      { type: 'line', label: '투자 원금', data: sim.map((r) => Math.round(r.principal)), borderColor: '#adb5bd', borderDash: [4, 4], pointRadius: 0, yAxisID: 'y' },
+      { type: 'bar', label: '월 배당(세후)', data: sim.map((r) => Math.round(r.monthly)), backgroundColor: 'rgba(18,184,134,.55)', yAxisID: 'y2' },
     ] },
     options: { responsive: true, maintainAspectRatio: false, interaction: { mode: 'index', intersect: false },
       plugins: { legend: { labels: { boxWidth: 12, font: { size: 11 } } }, tooltip: { callbacks: { label: (c) => `${c.dataset.label}: ${big(c.parsed.y)}` } } },
       scales: { x: { grid: { display: false } }, y: { ticks: { callback: (v) => big(v).replace('원', '') } },
         y2: { position: 'right', grid: { display: false }, beginAtZero: true, ticks: { callback: (v) => big(v).replace('원', '') } } } },
   });
-  const pick = [5, 10, 20, 30, 40].filter((y) => y <= years);
-  $('#projTable').innerHTML = `<table><thead><tr><th>기간</th><th>투자 원금</th><th>총 평가액</th><th>월 배당(세후)</th></tr></thead><tbody>${pick.map((y) =>
-    `<tr><td>${y}년 후</td><td>${big(principal[y - 1])}</td><td>${big(totals[y - 1])}</td><td>${won(divs[y - 1])}</td></tr>`).join('')}</tbody></table>`;
+  const pick = [5, 10, 20, 30, 40].filter((y) => y <= sim.length);
+  $('#projTable').innerHTML = `<table><thead><tr><th>기간</th><th>투자 원금</th><th>총 평가액</th><th>월 배당(세후)</th></tr></thead><tbody>${pick.map((y) => { const r = sim[y - 1];
+    return `<tr><td>${y}년 후<br><small class="muted">${r.year}${r.age ? ' · ' + r.age + '세' : ''}</small></td><td>${big(r.principal)}</td><td>${big(r.total)}</td><td>${won(r.monthly)}</td></tr>`; }).join('')}</tbody></table>`;
+  renderGoals(S.C, sim); renderTax(S.C, sim);
 }
 
 /* 배당 기록 */

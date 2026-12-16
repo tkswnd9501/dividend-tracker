@@ -76,3 +76,17 @@ dialog::backdrop{background:rgba(0,0,0,.35)}
 .seg button{border:0;background:transparent;font:inherit;font-weight:700;font-size:14px;padding:6px 11px;border-radius:8px;color:var(--muted);cursor:pointer}
 .seg button.on{background:#fff;color:var(--text);box-shadow:0 1px 2px rgba(0,0,0,.08)}
 td small.muted{font-size:11.5px}
+.two-col{display:grid;gap:12px;margin-bottom:12px}
+.two-col .card{margin:0}
+@media(min-width:760px){.two-col{grid-template-columns:1fr 1fr}}
+.goal-now{font-size:15px;margin-bottom:14px}.goal-now b{font-size:17px;font-weight:700}
+.goal .g-top b{font-size:15px}
+.tax-top{display:flex;justify-content:space-between;align-items:center;margin-bottom:6px}
+.tax-state{font-size:13px;font-weight:700}.tax-state.ok{color:var(--green)}.tax-state.warn{color:#f08c00}.tax-state.bad{color:var(--red)}
+.bar.tax{position:relative;display:flex}
+.bar.tax>i{border-radius:0}.bar.tax>i:first-child{border-radius:6px 0 0 6px}
+.bar.tax>i.light{background:#9ec5fe}
+.bar.tax>s{position:absolute;top:0;bottom:0;width:2px;background:#f08c00}
+.tax-boxes{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:14px}
+.tbox{border:1px solid var(--line);border-radius:12px;padding:10px 12px}
+.tbox small{display:block;color:var(--muted);font-size:12px}.tbox b{font-size:16px}

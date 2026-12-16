@@ -51,16 +51,18 @@
     <div class="card stat"><div class="label">누적 수령 배당</div><div class="value" id="sReceived">-</div></div>
   </section>
 
+  <div class="two-col">
   <section class="card">
     <h2>🎯 목표 달성 진행률</h2>
     <div id="goals"></div>
   </section>
 
   <section class="card">
-    <h2>🧾 금융소득종합과세 <span class="h-sub">연 2,000만 원</span></h2>
+    <h2>🧾 금융소득종합과세 (연 2,000만 원)</h2>
     <div id="taxBar"></div>
     <p class="note">일반계좌의 이자·배당(세전) 합계가 연 2,000만 원을 넘으면 초과분이 다른 소득과 합산 과세되고, 은퇴 후 건강보험료에도 반영됩니다. 연금저축·ISA 안의 분배금은 포함되지 않습니다. 예금 이자(data/assets.yml)는 자동으로 합산됩니다. 달러 배당은 지급일 환율로 환산하며, 그 밖의 금융소득은 data/accounts.yml 의 other_financial_income_krw 에 적어주세요.</p>
   </section>
+  </div>
 
   <section class="card">
     <h2>💰 자산 현황 · 물가 방어 <span class="h-sub">총 자산이 물가와 기준금리+2%p를 따라잡는지</span></h2>
@@ -119,13 +121,14 @@
         </select>
       </label>
       <label id="pCustomWrap">주가 상승률 % <input type="number" id="pCustom" step="0.1"></label>
-      <label>미국주식 월 추가 납입(원) <input type="number" id="pMonthly" step="10000"></label>
+      <label>매일 자동 매수 외 월 추가 납입(원) <input type="number" id="pMonthly" step="10000"></label>
       <label>납입 종목 <select id="pTicker"></select></label>
     </div>
     <details class="growth">
       <summary>종목별 연 배당성장률 (기본값: 최근 5년 CAGR, 상한 <span id="capLabel">10</span>%)</summary>
       <div id="growthInputs" class="form-grid"></div>
     </details>
+    <p class="note">🔁 매일 자동 매수(settings.yml 의 auto_buys, 1년 252 거래일 기준)는 자동으로 포함돼요.</p>
     <div class="chart-wrap tall"><canvas id="chProjection"></canvas></div>
     <div id="projTable" class="table-wrap"></div>
   </section>
