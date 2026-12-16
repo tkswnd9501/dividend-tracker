@@ -2,7 +2,7 @@
 // - 1분마다(또는 /run 호출 즉시) 디스코드 채널을 확인
 // - 토스 알림 문구·직접 입력 → 바로 해석해서 GitHub 저장소 data/dividends.csv 에 기록
 // - 스크린샷 → Workers AI 로 읽고 검증되면 기록, 실패하면 GitHub Actions(OCR)로 넘김
-const DONE = ['✅', '♻️', '❌'];
+const DONE = ['✅', '♻️', '❌', '❓'];
 const SEEN = '👀';
 const API = 'https://discord.com/api/v10';
 const VISION = '@cf/meta/llama-3.2-11b-vision-instruct';
@@ -66,11 +66,36 @@ async function run(env, { diag = false } = {}) {
     const buy = !imgs.length && parseBuy(m.content || '');
     if (buy) {
       buy.date = etDate(new Date(m.timestamp));   // 미국장 거래일 기준
-      let reply = null, ok = true;
-      try { reply = await recordBuy(gh, buy); } catch (e) { reply = '❌ 매수 기록 실패: ' + e.message; ok = false; }
+      let reply = null, emo = '✅';
+      try {
+        buy.ticker = await resolveTicker(gh, buy.name);
+        if (!buy.ticker) { emo = '❓'; reply = `❓ '${buy.name}'의 티커를 모르겠어요. \`티커 ${buy.name} KO\` 처럼 보내주시면 기억하고 이 매수(${buy.krw.toLocaleString('ko-KR')}원)도 기록할게요.`; }
+        else reply = await recordBuy(gh, buy);
+      } catch (e) { reply = '❌ 매수 기록 실패: ' + e.message; emo = '❌'; }
       if (reply) await fetch(ch, { method: 'POST', headers: dh, body: JSON.stringify({ content: reply, message_reference: { message_id: m.id, fail_if_not_exists: false }, allowed_mentions: { parse: [] } }) });
-      await fetch(`${ch}/${m.id}/reactions/${encodeURIComponent(ok ? '✅' : '❌')}/@me`, { method: 'PUT', headers: dh });
+      await fetch(`${ch}/${m.id}/reactions/${encodeURIComponent(emo)}/@me`, { method: 'PUT', headers: dh });
       out.done.push('buy'); continue;
+    }
+    // 티커 이름 등록: "티커 코카콜라 KO" → 기억하고, ❓ 로 남은 매수 알림을 다시 처리
+    const tm = !imgs.length && (m.content || '').normalize('NFKC').match(/^\s*티커\s+(.+?)\s+([A-Za-z][A-Za-z0-9.]{0,9})\s*$/);
+    if (tm) {
+      const name = tm[1].trim(), tk = tm[2].toUpperCase(); let reply;
+      try {
+        await addTickerName(gh, name, tk);
+        const redo = [];
+        const recent = await (await fetch(`${ch}?limit=50`, { headers: dh })).json();
+        for (const q of recent) {
+          if (!(q.reactions || []).some((x) => x.me && x.emoji?.name === '❓')) continue;
+          const b = parseBuy(q.content || ''); if (!b || b.name !== name) continue;
+          b.ticker = tk; b.date = etDate(new Date(q.timestamp));
+          const r = await recordBuy(gh, b); redo.push(`${b.date} ${tk} ${b.krw.toLocaleString('ko-KR')}원` + (r ? '\n' + r : ''));
+          await fetch(`${ch}/${q.id}/reactions/${encodeURIComponent('✅')}/@me`, { method: 'PUT', headers: dh });
+        }
+        reply = `✅ '${name}' = ${tk} 로 기억할게요.` + (redo.length ? '\n밀린 매수 기록:\n' + redo.join('\n') : '');
+      } catch (e) { reply = '❌ 저장 실패: ' + e.message; }
+      await fetch(ch, { method: 'POST', headers: dh, body: JSON.stringify({ content: reply, message_reference: { message_id: m.id, fail_if_not_exists: false }, allowed_mentions: { parse: [] } }) });
+      await fetch(`${ch}/${m.id}/reactions/${encodeURIComponent('✅')}/@me`, { method: 'PUT', headers: dh });
+      continue;
     }
     // 자동매수 명령: "자동매수 VOO 2000" / "자동매수 VOO 중지" / "자동매수"(목록)
     if (!imgs.length && /^\s*자동\s*매수/.test(m.content || '')) {
@@ -115,10 +140,46 @@ async function testAi(env) {
 const BUY_RATE = 0.991;   // 토스 주식 모으기: 1,000원 주문 → 약 991원 매수 (환전 등)
 function parseBuy(text) {
   const t = (text || '').normalize('NFKC');
-  const m = t.match(/\b([A-Z][A-Z0-9.]{0,9})\s*구매\s*성공[\s\S]*?([\d,]+)\s*원\s*\(\s*\$\s*([\d.,]+)\s*\)/);
+  const m = t.match(/(?:^|\s)([^\s][^\n]*?)\s*구매\s*성공[\s\S]*?([\d,]+)\s*원\s*\(\s*\$\s*([\d.,]+)\s*\)/);
   if (!m) return null;
   const krw = +m[2].replace(/,/g, ''), usd = +m[3].replace(/,/g, '');
-  return krw > 0 && usd > 0 ? { ticker: m[1], krw, usd } : null;
+  return krw > 0 && usd > 0 ? { name: m[1].trim(), krw, usd } : null;
+}
+// 토스 알림의 종목 이름 → 티커 (ETF 는 티커 그대로, 개별주는 한글 이름으로 올 수 있음)
+const NAME_MAP = { '코카콜라': 'KO', '테슬라': 'TSLA', '애플': 'AAPL', '마이크로소프트': 'MSFT', '엔비디아': 'NVDA', '아마존': 'AMZN',
+  '알파벳 A': 'GOOGL', '알파벳 C': 'GOOG', '알파벳': 'GOOGL', '구글': 'GOOGL', '메타': 'META', '메타 플랫폼스': 'META', '브로드컴': 'AVGO',
+  '넷플릭스': 'NFLX', '리얼티 인컴': 'O', '리얼티인컴': 'O', '존슨앤드존슨': 'JNJ', '존슨앤존슨': 'JNJ', '프록터앤드갬블': 'PG', '펩시코': 'PEP',
+  '맥도날드': 'MCD', '스타벅스': 'SBUX', '월마트': 'WMT', '코스트코': 'COST', '버크셔 해서웨이 B': 'BRK.B', '비자': 'V', '마스터카드': 'MA',
+  'JP모건 체이스': 'JPM', '제이피모건': 'JPM', '알트리아': 'MO', '알트리아 그룹': 'MO', '버라이즌': 'VZ', 'AT&T': 'T', '애브비': 'ABBV',
+  '화이자': 'PFE', '쉐브론': 'CVX', '엑슨모빌': 'XOM', '홈디포': 'HD', '팔란티어': 'PLTR', 'AMD': 'AMD', '인텔': 'INTC', '퀄컴': 'QCOM',
+  '아이온큐': 'IONQ', '유나이티드헬스': 'UNH', '일라이 릴리': 'LLY', '록히드 마틴': 'LMT', '3M': 'MMM', 'IBM': 'IBM', '오라클': 'ORCL' };
+async function resolveTicker(gh, name) {
+  const n = name.normalize('NFKC').trim();
+  if (/^[A-Z][A-Z0-9.]{0,9}$/.test(n)) return n;
+  const st = await gh.get('data/settings.yml');
+  const custom = {};
+  const blk = (st?.text || '').split('\n');
+  const i0 = blk.findIndex((l) => /^ticker_names:/.test(l));
+  if (i0 >= 0) for (let i = i0 + 1; i < blk.length && /^\s+\S/.test(blk[i]); i++) {
+    const m = blk[i].match(/^\s+"?([^":]+?)"?\s*:\s*"?([A-Za-z0-9.]+)"?/); if (m) custom[m[1].trim()] = m[2].toUpperCase();
+  }
+  const hold = {};
+  const h = await gh.get('data/holdings.yml');
+  for (const m of (h?.text || '').matchAll(/ticker:\s*"?([A-Za-z0-9.]+)"?\s*\n\s*name:\s*"?([^"\n]+)"?/g)) hold[m[2].trim()] = m[1].toUpperCase();
+  return custom[n] || hold[n] || NAME_MAP[n] || NAME_MAP[n.replace(/\s+/g, '')] || null;
+}
+async function addTickerName(gh, name, ticker) {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const f = await gh.get('data/settings.yml');
+    let t = f.text.replace(/\n*$/, '\n');
+    if (!/^ticker_names:/m.test(t)) t += '\n# 토스 알림의 한글 종목명 → 티커 (디스코드에서 "티커 코카콜라 KO" 로 추가)\nticker_names:\n';
+    const lines = t.split('\n'); const i0 = lines.findIndex((l) => /^ticker_names:/.test(l));
+    let j = i0 + 1; while (j < lines.length && /^\s+\S/.test(lines[j])) j++;
+    lines.splice(j, 0, `  "${name}": ${ticker}`);
+    const r = await gh.put('data/settings.yml', lines.join('\n'), f.sha, `티커 이름 추가: ${name} → ${ticker}`);
+    if (r.ok) return;
+    if (r.status !== 409) throw new Error('GitHub 저장 실패 ' + r.status);
+  }
 }
 function etDate(d) {
   const p = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit' }).format(d);
@@ -144,8 +205,12 @@ async function recordBuy(gh, b) {
     .find((p) => p.ticker === b.ticker && !p.end);
   const guess = Math.max(100, Math.round(b.krw / BUY_RATE / 100) * 100);   // 991원 → 1,000원
   if (!plan) {
+    // 한 번 산 건 그 매수만 기록. 7일 안에 다른 날 또 사지면 매일 자동매수로 보고 등록
+    const bf = await gh.get('data/buys.csv');
+    const days = new Set((bf?.text || '').split('\n').map((l) => l.split(',')).filter((c) => c[1] === b.ticker && c[0] !== b.date && c[0] >= addDays(b.date, -7) && c[0] < b.date).map((c) => c[0]));
+    if (!days.size) return `🛒 ${b.ticker} ${b.krw.toLocaleString('ko-KR')}원 매수를 기록했어요. (며칠 연속으로 사지면 매일 자동매수로 등록할게요)`;
     const r = await autoBuyCommand(gh, `자동매수 ${b.ticker} ${guess}`, b.date);
-    return `🆕 토스에서 ${b.ticker} 자동매수가 새로 확인돼서 하루 ${guess.toLocaleString('ko-KR')}원으로 추가했어요.\n` + r;
+    return `🆕 ${b.ticker}가 연속으로 사져서 매일 자동매수(하루 ${guess.toLocaleString('ko-KR')}원)로 등록했어요.\n` + r;
   }
   if (Math.abs(b.krw / BUY_RATE - plan.amount) / plan.amount > 0.15 && guess !== plan.amount) {
     const r = await autoBuyCommand(gh, `자동매수 ${b.ticker} ${guess}`, b.date);

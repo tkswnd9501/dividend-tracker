@@ -240,7 +240,7 @@ def main() -> int:
     for m in reversed(mine):  # 오래된 것부터
         if any(x.get("me") and x.get("emoji", {}).get("name") in DONE for x in m.get("reactions", [])):
             continue
-        if re.match(r"^\s*자동\s*매수", m.get("content") or "") or re.search(r"구매\s*성공", m.get("content") or ""):
+        if re.match(r"^\s*자동\s*매수", m.get("content") or "") or re.search(r"구매\s*성공", m.get("content") or "") or re.match(r"^\s*티커\s", m.get("content") or ""):
             continue  # 자동매수 명령·매수 알림은 Cloudflare 워커가 처리
         mdate = dt.datetime.fromisoformat(m["timestamp"]).astimezone(KST).date()
         imgs = [a for a in m.get("attachments", []) if (a.get("content_type") or "").split(";")[0] in ("image/png", "image/jpeg", "image/webp")]
