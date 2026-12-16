@@ -1,0 +1,278 @@
+{
+ "updated": "2026-12-16T13:20+09:00",
+ "fx": 1348.469970703125,
+ "fx_by_date": {
+  "2026-12-15": 1323.239990234375
+ },
+ "tickers": {
+  "KO": {
+   "name": "코카콜라",
+   "price": 93.43000030517578,
+   "prev_close": 94.18000030517578,
+   "currency": "USD",
+   "ttm_dps": 2.12,
+   "events": [
+    {
+     "ex_date": "2026-03-13",
+     "amount": 0.53,
+     "pay_month": 3
+    },
+    {
+     "ex_date": "2026-06-15",
+     "amount": 0.53,
+     "pay_month": 6
+    },
+    {
+     "ex_date": "2026-09-15",
+     "amount": 0.53,
+     "pay_month": 9
+    },
+    {
+     "ex_date": "2026-12-01",
+     "amount": 0.53,
+     "pay_month": 12
+    }
+   ],
+   "div_cagr_5y": 0.044617420086995985
+  },
+  "TSLA": {
+   "name": "테슬라",
+   "price": 362.57000732421875,
+   "prev_close": 349.1700134277344,
+   "currency": "USD",
+   "ttm_dps": 0.0,
+   "events": [],
+   "div_cagr_5y": null
+  },
+  "DIVO": {
+   "name": "DIVO",
+   "price": 43.79999923706055,
+   "prev_close": 44.22999954223633,
+   "currency": "USD",
+   "ttm_dps": 2.993,
+   "events": [
+    {
+     "ex_date": "2025-12-30",
+     "amount": 0.953,
+     "pay_month": 1
+    },
+    {
+     "ex_date": "2026-01-29",
+     "amount": 0.183,
+     "pay_month": 2
+    },
+    {
+     "ex_date": "2026-02-26",
+     "amount": 0.186,
+     "pay_month": 3
+    },
+    {
+     "ex_date": "2026-03-30",
+     "amount": 0.179,
+     "pay_month": 4
+    },
+    {
+     "ex_date": "2026-04-29",
+     "amount": 0.181,
+     "pay_month": 5
+    },
+    {
+     "ex_date": "2026-05-28",
+     "amount": 0.184,
+     "pay_month": 6
+    },
+    {
+     "ex_date": "2026-06-29",
+     "amount": 0.183,
+     "pay_month": 7
+    },
+    {
+     "ex_date": "2026-07-30",
+     "amount": 0.188,
+     "pay_month": 8
+    },
+    {
+     "ex_date": "2026-08-28",
+     "amount": 0.195,
+     "pay_month": 9
+    },
+    {
+     "ex_date": "2026-09-29",
+     "amount": 0.189,
+     "pay_month": 10
+    },
+    {
+     "ex_date": "2026-10-29",
+     "amount": 0.191,
+     "pay_month": 11
+    },
+    {
+     "ex_date": "2026-11-27",
+     "amount": 0.181,
+     "pay_month": 12
+    }
+   ],
+   "div_cagr_5y": 0.1224518404487025
+  },
+  "QQQM": {
+   "name": "QQQM",
+   "price": 260.2200012207031,
+   "prev_close": 263.7200012207031,
+   "currency": "USD",
+   "ttm_dps": 1.316,
+   "events": [
+    {
+     "ex_date": "2025-12-22",
+     "amount": 0.323,
+     "pay_month": 12
+    },
+    {
+     "ex_date": "2026-03-23",
+     "amount": 0.328,
+     "pay_month": 3
+    },
+    {
+     "ex_date": "2026-06-22",
+     "amount": 0.352,
+     "pay_month": 6
+    },
+    {
+     "ex_date": "2026-09-21",
+     "amount": 0.313,
+     "pay_month": 9
+    }
+   ],
+   "div_cagr_5y": 0.17790969258342226
+  },
+  "SCHD": {
+   "name": "SCHD",
+   "price": 33.630001068115234,
+   "prev_close": 34.02000045776367,
+   "currency": "USD",
+   "ttm_dps": 1.057,
+   "events": [
+    {
+     "ex_date": "2026-03-25",
+     "amount": 0.257,
+     "pay_month": 3
+    },
+    {
+     "ex_date": "2026-06-24",
+     "amount": 0.253,
+     "pay_month": 6
+    },
+    {
+     "ex_date": "2026-09-23",
+     "amount": 0.267,
+     "pay_month": 9
+    },
+    {
+     "ex_date": "2026-12-09",
+     "amount": 0.28,
+     "pay_month": 12
+    }
+   ],
+   "div_cagr_5y": 0.09133283157383043
+  },
+  "SPYI": {
+   "name": "SPYI",
+   "price": 48.66999816894531,
+   "prev_close": 49.189998626708984,
+   "currency": "USD",
+   "ttm_dps": 6.317,
+   "events": [
+    {
+     "ex_date": "2025-12-24",
+     "amount": 0.532,
+     "pay_month": 12
+    },
+    {
+     "ex_date": "2026-01-21",
+     "amount": 0.531,
+     "pay_month": 1
+    },
+    {
+     "ex_date": "2026-02-18",
+     "amount": 0.522,
+     "pay_month": 2
+    },
+    {
+     "ex_date": "2026-03-18",
+     "amount": 0.51,
+     "pay_month": 3
+    },
+    {
+     "ex_date": "2026-04-22",
+     "amount": 0.525,
+     "pay_month": 4
+    },
+    {
+     "ex_date": "2026-05-20",
+     "amount": 0.535,
+     "pay_month": 5
+    },
+    {
+     "ex_date": "2026-06-16",
+     "amount": 0.531,
+     "pay_month": 6
+    },
+    {
+     "ex_date": "2026-07-22",
+     "amount": 0.53,
+     "pay_month": 7
+    },
+    {
+     "ex_date": "2026-08-19",
+     "amount": 0.542,
+     "pay_month": 8
+    },
+    {
+     "ex_date": "2026-09-16",
+     "amount": 0.534,
+     "pay_month": 9
+    },
+    {
+     "ex_date": "2026-10-21",
+     "amount": 0.509,
+     "pay_month": 10
+    },
+    {
+     "ex_date": "2026-11-18",
+     "amount": 0.516,
+     "pay_month": 11
+    }
+   ],
+   "div_cagr_5y": 0.07562700845659664
+  },
+  "VOO": {
+   "name": "VOO",
+   "price": 641.02001953125,
+   "prev_close": 648.4299926757812,
+   "currency": "USD",
+   "ttm_dps": 7.428,
+   "events": [
+    {
+     "ex_date": "2025-12-22",
+     "amount": 1.771,
+     "pay_month": 12
+    },
+    {
+     "ex_date": "2026-03-27",
+     "amount": 1.872,
+     "pay_month": 4
+    },
+    {
+     "ex_date": "2026-06-26",
+     "amount": 1.962,
+     "pay_month": 7
+    },
+    {
+     "ex_date": "2026-09-28",
+     "amount": 1.823,
+     "pay_month": 10
+    }
+   ],
+   "div_cagr_5y": 0.05914393279539998
+  }
+ }
+}
