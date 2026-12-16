@@ -2,6 +2,7 @@ name: Publish Pages
 on:
   push:
     branches: [main]
+    paths-ignore: ['data/**']      # 데이터 변경은 시세 업데이트가 끝난 뒤 배포
   workflow_run:
     workflows: ["시세 업데이트"]
     types: [completed]

@@ -1,0 +1,51 @@
+name: Cloudflare 워커 배포
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'cloudflare/**'
+      - '.github/workflows/cloudflare.yml'
+permissions:
+  contents: read
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: 필요한 Secrets 확인
+        env:
+          A: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          B: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          C: ${{ secrets.DISCORD_BOT_TOKEN }}
+          D: ${{ secrets.DISCORD_CHANNEL_ID }}
+          E: ${{ secrets.DISCORD_OWNER_ID }}
+          F: ${{ secrets.DISPATCH_TOKEN }}
+        run: |
+          miss=""
+          [ -n "$A" ] || miss="$miss CLOUDFLARE_API_TOKEN"
+          [ -n "$B" ] || miss="$miss CLOUDFLARE_ACCOUNT_ID"
+          [ -n "$C" ] || miss="$miss DISCORD_BOT_TOKEN"
+          [ -n "$D" ] || miss="$miss DISCORD_CHANNEL_ID"
+          [ -n "$E" ] || miss="$miss DISCORD_OWNER_ID"
+          [ -n "$F" ] || miss="$miss DISPATCH_TOKEN"
+          if [ -n "$miss" ]; then echo "::error::저장소 Secrets 에 없음:$miss"; exit 1; fi
+      - working-directory: cloudflare
+        run: npx --yes wrangler@4 deploy
+      - name: 워커 Secrets 설정
+        working-directory: cloudflare
+        env:
+          DISCORD_BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
+          DISCORD_CHANNEL_ID: ${{ secrets.DISCORD_CHANNEL_ID }}
+          DISCORD_OWNER_ID: ${{ secrets.DISCORD_OWNER_ID }}
+          GH_DISPATCH_TOKEN: ${{ secrets.DISPATCH_TOKEN }}
+        run: |
+          for k in DISCORD_BOT_TOKEN DISCORD_CHANNEL_ID DISCORD_OWNER_ID GH_DISPATCH_TOKEN; do
+            printf '%s' "${!k}" | npx --yes wrangler@4 secret put "$k"
+          done

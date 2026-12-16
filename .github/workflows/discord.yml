@@ -1,7 +1,7 @@
 name: 디스코드 배당 기록
 on:
   schedule:
-    - cron: '*/5 * * * *'       # 5분마다 디스코드 확인 (GitHub 사정으로 조금 늦을 수 있음)
+    - cron: '7,37 * * * *'      # 예비 실행 (평소엔 Cloudflare 워커가 1분 안에 실행시킴)
   workflow_dispatch:
   push:
     branches: [main]
