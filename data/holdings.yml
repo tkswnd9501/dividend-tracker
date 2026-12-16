@@ -12,18 +12,6 @@
 as_of: "2026-12-16"
 
 holdings:
-  - ticker: KO
-    name: 코카콜라
-    shares: 0.03266
-    cost_krw: 3120
-    cost_usd: 2.22
-
-  - ticker: TSLA
-    name: 테슬라
-    shares: 0.006584
-    cost_krw: 1935
-    cost_usd: 1.46
-
   - ticker: DIVO
     name: DIVO
     shares: 0.467421
