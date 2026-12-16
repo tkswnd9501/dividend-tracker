@@ -87,8 +87,9 @@ async function testAi(env) {
   const a = m.attachments.find((x) => /^image\//.test(x.content_type || ''));
   const tickers = await new GitHub(env).tickers();
   const dbg = {};
-  const rec = await readImage(env, a, tickers, kst(new Date(m.timestamp)), dbg);
-  return { message: m.timestamp, tickers, raw: dbg.raw, parsed: dbg.parsed, accepted: rec };
+  let rec = null, error = null;
+  try { rec = await readImage(env, a, tickers, kst(new Date(m.timestamp)), dbg); } catch (e) { error = String(e); }
+  return { message: m.timestamp, error, accepted: rec, model: dbg.model, raw: dbg.raw, parsed: dbg.parsed, fetch: dbg.fetch, attempts: dbg.attempts };
 }
 
 // ───────── GitHub 저장소 읽기·쓰기 ─────────
@@ -159,21 +160,49 @@ If it is a foreign dividend deposit detail screen (거래유형: 외화배당금
 - gross: 총 금액(세전), tax: 외국납부세금, fee: 수수료
 If it is not such a screen, reply {"dividend":false}.`;
 
-async function readImage(env, a, tickers, mdate, dbg = {}) {
-  let url = a.proxy_url || a.url;
-  if (a.width && a.width > 720) url += (url.includes('?') ? '&' : '?') + `width=720&height=${Math.round(a.height * 720 / a.width)}&format=jpeg`;
-  const img = new Uint8Array(await (await fetch(url)).arrayBuffer());
-  const input = { messages: [{ role: 'user', content: PROMPT }], image: Array.from(img), max_tokens: 200, temperature: 0 };
-  let res;
-  try { res = await env.AI.run(VISION, input); }
-  catch (e) {
-    if (!/agree/i.test(String(e))) throw e;
-    await env.AI.run(VISION, { prompt: 'agree' });  // 모델 라이선스 동의 (처음 한 번)
-    res = await env.AI.run(VISION, input);
+async function fetchImage(a, dbg) {
+  // 1) 디스코드 미디어 프록시로 줄인 이미지(jpeg/png 요청) → 2) 원본
+  const tries = [];
+  if (a.proxy_url && a.width > 720) tries.push(a.proxy_url + (a.proxy_url.includes('?') ? '&' : '?') + `width=720&height=${Math.round(a.height * 720 / a.width)}`);
+  tries.push(a.url);
+  for (const url of tries) {
+    const r = await fetch(url, { headers: { Accept: 'image/jpeg,image/png;q=0.9' } });
+    const type = (r.headers.get('content-type') || '').split(';')[0];
+    const buf = new Uint8Array(await r.arrayBuffer());
+    (dbg.fetch = dbg.fetch || []).push({ status: r.status, type, size: buf.length });
+    if (r.ok && /image\/(jpeg|png)/.test(type) && buf.length < 4e6) return { buf, type };
   }
-  const txt = String(res?.response ?? res?.result?.response ?? JSON.stringify(res));
+  throw new Error('이미지를 jpeg/png 로 받지 못함');
+}
+function b64(buf) { let bin = ''; for (let i = 0; i < buf.length; i += 8192) bin += String.fromCharCode(...buf.subarray(i, i + 8192)); return btoa(bin); }
+
+async function readImage(env, a, tickers, mdate, dbg = {}) {
+  const { buf, type } = await fetchImage(a, dbg);
+  const dataUrl = `data:${type};base64,${b64(buf)}`;
+  // 모델·입력 형식을 차례로 시도 (Workers AI 버전에 따라 받는 형식이 달라서)
+  const attempts = [
+    [VISION, { messages: [{ role: 'user', content: [{ type: 'text', text: PROMPT }, { type: 'image_url', image_url: { url: dataUrl } }] }], max_tokens: 200, temperature: 0 }],
+    [VISION, { messages: [{ role: 'user', content: PROMPT }], image: Array.from(buf), max_tokens: 200, temperature: 0 }],
+    ['@cf/google/gemma-3-12b-it', { messages: [{ role: 'user', content: [{ type: 'text', text: PROMPT }, { type: 'image_url', image_url: { url: dataUrl } }] }], max_tokens: 200, temperature: 0 }],
+    ['@cf/llava-hf/llava-1.5-7b-hf', { prompt: PROMPT, image: Array.from(buf), max_tokens: 200 }],
+  ];
+  let res = null; dbg.attempts = [];
+  for (const [model, input] of attempts) {
+    try {
+      try { res = await env.AI.run(model, input); }
+      catch (e) {
+        if (!/agree/i.test(String(e))) throw e;
+        await env.AI.run(model, { prompt: 'agree' });  // 모델 라이선스 동의 (처음 한 번)
+        res = await env.AI.run(model, input);
+      }
+      dbg.attempts.push({ model, ok: true }); dbg.model = model; break;
+    } catch (e) { dbg.attempts.push({ model, error: String(e).slice(0, 160) }); res = null; }
+  }
+  if (!res) throw new Error('AI 인식 실패: ' + JSON.stringify(dbg.attempts));
+  const txt = String(res?.response ?? res?.description ?? res?.result?.response ?? JSON.stringify(res));
   dbg.raw = txt;
-  const j = JSON.parse((txt.match(/\{[\s\S]*\}/) || ['{}'])[0]);
+  let j = {};
+  try { j = JSON.parse((txt.match(/\{[\s\S]*\}/) || ['{}'])[0]); } catch (e) { /* 아래에서 거절 */ }
   dbg.parsed = j;
   if (!j.dividend) return null;
   const ticker = String(j.ticker || '').toUpperCase();
