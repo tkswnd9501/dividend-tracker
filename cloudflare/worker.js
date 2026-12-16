@@ -62,6 +62,14 @@ async function run(env, { diag = false } = {}) {
     } else {
       recs = m.content.split(/\n\s*\n/).map((c) => parseText(c, mdate, tickers)).filter(Boolean);
     }
+    // 자동매수 명령: "자동매수 VOO 2000" / "자동매수 VOO 중지" / "자동매수"(목록)
+    if (!imgs.length && /^\s*자동\s*매수/.test(m.content || '')) {
+      let reply, ok = true;
+      try { reply = await autoBuyCommand(gh, m.content, mdate); } catch (e) { reply = '❌ 자동매수 변경 실패: ' + e.message; ok = false; }
+      await fetch(ch, { method: 'POST', headers: dh, body: JSON.stringify({ content: reply, message_reference: { message_id: m.id, fail_if_not_exists: false }, allowed_mentions: { parse: [] } }) });
+      await fetch(`${ch}/${m.id}/reactions/${encodeURIComponent(ok ? '✅' : '❌')}/@me`, { method: 'PUT', headers: dh });
+      out.done.push('auto'); continue;
+    }
     const lines = []; let emoji = '❌';
     if (recs.length) {
       const res = await gh.addDividends(recs);
@@ -69,7 +77,7 @@ async function run(env, { diag = false } = {}) {
         const label = `${rec.date} ${rec.ticker} ` + (rec.currency === 'USD' ? `$${rec.amount}` : `${Number(rec.amount).toLocaleString('ko-KR')}원`) + (rec.gross ? ` (세전 $${rec.gross})` : '');
         if (added) { lines.push('✅ 기록: ' + label); emoji = '✅'; } else { lines.push('♻️ 이미 있음: ' + label); if (emoji === '❌') emoji = '♻️'; }
       });
-    } else lines.push('❌ 배당 내역을 읽지 못했어요. 이렇게 보내주세요: `2026-12-15 SCHD 0.12 세전 0.14` (날짜·세전 생략 가능)');
+    } else lines.push('❌ 배당 내역을 읽지 못했어요. 이렇게 보내주세요: `2026-12-15 SCHD 0.12 세전 0.14` (날짜·세전 생략 가능)\n자동매수 변경은 `자동매수 VOO 2000`, 목록은 `자동매수`');
     await fetch(ch, { method: 'POST', headers: dh, body: JSON.stringify({ content: lines.join('\n'), message_reference: { message_id: m.id, fail_if_not_exists: false }, allowed_mentions: { parse: [] } }) });
     await fetch(`${ch}/${m.id}/reactions/${encodeURIComponent(emoji)}/@me`, { method: 'PUT', headers: dh });
     out.done.push(emoji);
@@ -90,6 +98,52 @@ async function testAi(env) {
   let rec = null, error = null;
   try { rec = await readImage(env, a, tickers, kst(new Date(m.timestamp)), dbg); } catch (e) { error = String(e); }
   return { message: m.timestamp, error, accepted: rec, model: dbg.model, raw: dbg.raw, parsed: dbg.parsed, fetch: dbg.fetch, attempts: dbg.attempts };
+}
+
+// ───────── 자동매수 명령 (data/settings.yml 의 auto_buys 수정) ─────────
+const AB_LINE = /^(\s*-\s*\{\s*ticker:\s*"?)([A-Za-z0-9.]+)("?\s*,\s*amount_krw:\s*)(\d+)(\s*,\s*start:\s*"?)([\d-]+)("?)(.*?)\}\s*$/;
+function addDays(d, n) { const t = new Date(d + 'T00:00:00Z'); t.setUTCDate(t.getUTCDate() + n); return t.toISOString().slice(0, 10); }
+async function autoBuyCommand(gh, text, today) {
+  const f = await gh.get('data/settings.yml');
+  if (!f) throw new Error('settings.yml 을 못 읽음');
+  const lines = f.text.split('\n');
+  const plans = lines.map((l, i) => { const m = l.match(AB_LINE); return m && { i, m, ticker: m[2].toUpperCase(), amount: +m[4], start: m[6], end: (m[8].match(/end:\s*"?([\d-]+)/) || [])[1] || null }; }).filter(Boolean);
+  const active = plans.filter((p) => !p.end);
+  const list = () => active.length ? active.map((p) => `• ${p.ticker} 하루 ${p.amount.toLocaleString('ko-KR')}원 (${p.start}~)`).join('\n') + `\n합계 하루 ${active.reduce((a, p) => a + p.amount, 0).toLocaleString('ko-KR')}원` : '진행 중인 자동매수가 없어요.';
+  const cmds = [...text.matchAll(/자동\s*매수\s+([A-Za-z][A-Za-z0-9.]{0,9})\s+([\d,]+\s*원?|중지|정지|끝|해지)/g)];
+  if (!cmds.length) return '📋 지금 자동매수\n' + list() + '\n\n바꾸기: `자동매수 VOO 2000` · 멈추기: `자동매수 VOO 중지`';
+  // 미국장은 한국 밤에 열리므로, 오늘 바꾸면 오늘 밤 매수부터 적용 (그 전날까지가 이전 금액)
+  const start = today, endPrev = addDays(today, -1), msgs = [];
+  for (const c of cmds) {
+    const t = c[1].toUpperCase(), stop = /중지|정지|끝|해지/.test(c[2]), amt = stop ? 0 : +c[2].replace(/[^\d]/g, '');
+    if (!stop && !(amt >= 100)) { msgs.push(`❌ ${t}: 금액을 100원 이상으로 적어주세요`); continue; }
+    const cur = active.find((p) => p.ticker === t);
+    if (cur) {
+      if (cur.start >= start) {  // 오늘 시작한 계획이면 그 줄을 바로 고치고 끝
+        lines[cur.i] = stop ? null : cur.m[1] + cur.m[2] + cur.m[3] + amt + cur.m[5] + cur.m[6] + cur.m[7] + cur.m[8].replace(/\s*$/, ' ') + '}';
+        active.splice(active.indexOf(cur), 1);
+        if (stop) msgs.push(`⏹️ ${t}: 자동매수 중지`);
+        else { active.push({ ...cur, amount: amt }); msgs.push(`✅ ${t}: ${cur.amount.toLocaleString('ko-KR')}원 → ${amt.toLocaleString('ko-KR')}원 (${start}부터)`); }
+        continue;
+      } else {
+        lines[cur.i] = cur.m[1] + cur.m[2] + cur.m[3] + cur.m[4] + cur.m[5] + cur.m[6] + cur.m[7] + cur.m[8].replace(/\s*$/, '') + `, end: "${endPrev}" }`;
+      }
+      active.splice(active.indexOf(cur), 1);
+    } else if (stop) { msgs.push(`ℹ️ ${t}: 진행 중인 자동매수가 없어요`); continue; }
+    if (!stop) {
+      const last = Math.max(...lines.map((l, i) => (l && AB_LINE.test(l) ? i : -1)), lines.findIndex((l) => /^auto_buys:/.test(l || '')));
+      if (last < 0) throw new Error('settings.yml 에 auto_buys 가 없음');
+      lines.splice(last + 1, 0, `  - { ticker: ${t}, amount_krw: ${amt}, start: "${start}" }`);
+      active.push({ ticker: t, amount: amt, start });
+      msgs.push(`✅ ${t}: ${cur ? cur.amount.toLocaleString('ko-KR') + '원 → ' : '새로 추가 '}${amt.toLocaleString('ko-KR')}원 (${start}부터)`);
+    } else msgs.push(`⏹️ ${t}: 자동매수 중지 (${endPrev}까지 기록)`);
+  }
+  const changed = msgs.some((x) => /^[✅⏹]/.test(x));
+  if (changed) {
+    const r = await gh.put('data/settings.yml', lines.filter((l) => l !== null).join('\n'), f.sha, '디스코드: 자동매수 변경');
+    if (!r.ok) throw new Error('GitHub 저장 실패 ' + r.status);
+  }
+  return msgs.join('\n') + '\n\n📋 지금 자동매수\n' + list();
 }
 
 // ───────── GitHub 저장소 읽기·쓰기 ─────────
