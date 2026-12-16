@@ -313,11 +313,11 @@ async function syncAll(){await syncPortfolio();if(!portfolioConflict&&!portfolio
 let tossBusy=false;
 async function syncToss(){
  if(tossBusy)return;
- const status=$("tossStatus");let token;try{token=getSyncToken();}catch{return;}
+ const status=$("tossStatus");status.textContent="토스 계좌 연결 확인 중…";let token;try{token=getSyncToken();}catch{status.textContent="브라우저 인증 저장소 접근 실패";return;}
  if(!token){status.textContent="최초 비공개 연결 후 계좌 조회 가능";return;}
- tossBusy=true;
+ tossBusy=true;$("tossRefresh").disabled=true;status.textContent="토스증권 API 조회 중…";
  try{
- const r=await fetch("https://dividend-tracker.tkswnd9501-c23.workers.dev/api/toss",{headers:{Authorization:"Bearer "+token},cache:"no-store",credentials:"omit",redirect:"error"});
+ const r=await fetch("https://dividend-tracker.tkswnd9501-c23.workers.dev/api/toss",{headers:{Authorization:"Bearer "+token},cache:"no-store",credentials:"omit",redirect:"error",signal:AbortSignal.timeout(20000)});
  if(!r.ok)throw Error("HTTP "+r.status);
  const d=await r.json();
  const messages={not_configured:"토스 API 키 서버 등록 필요",TOSS_HTTP_403:"토스 API 호출 허용 환경 확인 필요 (403)",TOSS_HTTP_401:"토스 API 인증 실패 (401)",TOSS_HTTP_429:"토스 API 호출 한도 초과"};
@@ -326,9 +326,9 @@ async function syncToss(){
  const body=$("tossHoldings");body.replaceChildren();
  for(const x of d.holdings){const fmt=v=>num(v)+" "+x.currency;row(body,[x.account,x.symbol,x.name,num(x.qty),fmt(x.cost),fmt(x.price),fmt(x.value),fmt(x.profit),num(x.rate*100)+"%"]);}
  }
- }catch(e){status.textContent="토스 연결 실패 · 기존 데이터 유지";}finally{tossBusy=false;}
+ }catch(e){status.textContent="토스 연결 실패"+(/^HTTP \d+$/.test(e.message)?" ("+e.message+")":e.name==="TimeoutError"?" (응답 시간 초과)":" (네트워크 또는 응답 오류)")+" · 기존 데이터 유지";}finally{tossBusy=false;$("tossRefresh").disabled=false;}
 }
 $("tossRefresh").onclick=syncToss;
 setInterval(syncToss,300000);
 
-setInterval(refresh,300000);setInterval(syncAll,60000);$('refresh').onclick=refresh;syncFields();$('autoForm').elements.startDate.value=dateNY();render();refresh().then(async()=>{await syncAll();await syncToss();});
+setInterval(refresh,300000);setInterval(syncAll,60000);$('refresh').onclick=refresh;syncFields();$('autoForm').elements.startDate.value=dateNY();try{render();}catch(e){$('status').textContent='화면 초기화 오류 · 기존 기록 유지';}refresh().then(syncAll).catch(()=>{});syncToss();
