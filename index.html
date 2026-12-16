@@ -66,17 +66,18 @@
 
   <section class="card">
     <h2>💰 자산 현황 · 물가 방어 <span class="h-sub">총 자산이 물가와 기준금리+2%p를 따라잡는지</span></h2>
-    <div class="chart-wrap"><canvas id="chHistory"></canvas></div>
-    <div id="historyNote" class="note"></div>
+    <div id="assetSummary"></div>
 
     <h3>예금 · 적금 · 현금</h3>
-    <div class="row wrap">
+    <div id="assetsEditor"></div>
+    <div class="row wrap asset-actions">
       <button class="btn" id="addCash">＋ 예금/현금</button>
       <button class="btn" id="addSaving">＋ 적금</button>
+      <span class="muted" id="assetSum"></span>
+      <span class="spacer"></span>
       <button class="btn" id="revertAssets">되돌리기</button>
       <button class="btn primary" id="saveAssets">💾 저장</button>
     </div>
-    <div id="assetsEditor"></div>
     <p class="note">칸을 고치면 이 기기에 바로 반영되고, 💾 저장을 누르면 모든 기기에 저장돼요(시세 업데이트와 같은 GitHub 토큰 사용). 적금은 월 납입액·가입일·만기일·연 이자율을 넣으면 납입 회차와 만기 예상 수령액(단리, 이자소득세 15.4% 차감)을 계산해요. 현재 잔액을 비워두면 납입 회차로 자동 계산해요. 실질 금리 = 세후 금리 − 물가상승률 (빨간색이면 물가를 못 따라가는 중).</p>
   </section>
 

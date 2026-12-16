@@ -112,7 +112,7 @@ function normPos(x) { return { ...x, ticker: String(x.ticker), shares: +x.shares
 function normAssets(a) {
   a = a || {};
   return {
-    cash: (a.cash || []).map((c) => ({ name: c.name || '', balance: c.balance ?? '', rate: c.rate ?? 0, tax_free: !!c.tax_free })),
+    cash: (a.cash || []).map((c) => ({ type: c.type === '예금' ? '예금' : '현금', name: c.name || '', balance: c.balance ?? '', rate: c.rate ?? 0, maturity: dstr(c.maturity), tax_free: !!c.tax_free })),
     savings: (a.savings || []).map((s) => ({
       name: s.name || '', monthly: s.monthly ?? 0, balance: s.balance ?? '', start: dstr(s.start), maturity: dstr(s.maturity),
       rate: s.rate ?? 0, gov_monthly: s.gov_monthly ?? 0, tax_free: !!s.tax_free })),
@@ -306,68 +306,92 @@ function renderTax(C, sim) {
     </div>`;
 }
 
+// 자산 현황 · 물가 방어 (원본과 같은 카드 3개)
 function renderHistory(C) {
-  const rows = S.history.map((r) => ({ date: r.date, total: +r.total_krw })).filter((r) => r.total > 0);
-  const today = todayStr();
-  if (!rows.length || rows[rows.length - 1].date !== today) rows.push({ date: today, total: C.total });
-  const inf = (set().inflation_pct ?? 0) / 100, br = ((set().base_rate_pct ?? 0) + 2) / 100;
-  const t0 = new Date(rows[0].date), v0 = rows[0].total;
-  const yrs = (d) => (new Date(d) - t0) / (365.25 * 864e5);
-  const ds = {
-    labels: rows.map((r) => r.date.slice(2)),
-    datasets: [
-      { label: '총 자산', data: rows.map((r) => r.total), borderColor: '#3182f6', backgroundColor: '#3182f6', tension: .2, pointRadius: rows.length > 30 ? 0 : 3 },
-      { label: `물가 ${set().inflation_pct ?? '-'}%`, data: rows.map((r) => v0 * Math.pow(1 + inf, yrs(r.date))), borderColor: '#f04452', borderDash: [5, 4], pointRadius: 0 },
-      { label: `기준금리+2%p (${((set().base_rate_pct ?? 0) + 2).toFixed(2)}%)`, data: rows.map((r) => v0 * Math.pow(1 + br, yrs(r.date))), borderColor: '#adb5bd', borderDash: [5, 4], pointRadius: 0 },
-    ] };
-  drawChart('chHistory', 'line', ds, { money: true });
-  $('#historyNote').textContent = rows.length < 2
-    ? '기록이 쌓이면 추세가 보여요. 시세 업데이트 때마다 하루 한 번 총 자산이 기록됩니다. (납입금도 함께 늘어나므로 참고용)'
-    : `${rows[0].date} 대비 ${pct((C.total / v0 - 1) * 100)} · 같은 기간 물가 기준 ${pct((Math.pow(1 + inf, yrs(today)) - 1) * 100)}`;
+  const inf = +(set().inflation_pct ?? 0), base = +(set().base_rate_pct ?? 0), br = base + 2;
+  const us = C.us.reduce((a, x) => a + (x.value || 0), 0), acc = C.acc.reduce((a, x) => a + (x.value || 0), 0), cash = C.cash, total = C.total || 1;
+  const share = (v) => (v / total * 100).toFixed(1) + '%';
+  // 현금 세후 이자
+  const cashItems = [...S.assets.cash.map((c) => ({ bal: calcCash(c).balance, rate: +c.rate || 0, tf: c.tax_free })),
+    ...S.assets.savings.map((x) => ({ bal: calcSaving(x).balance, rate: +x.rate || 0, tf: x.tax_free }))];
+  const cashInt = cashItems.reduce((a, c) => a + c.bal * c.rate / 100 * (c.tf ? 1 : 0.846), 0);
+  const cashRate = cash ? cashInt / cash * 100 : 0;
+  // 배당 성장률: 종목별 성장률을 배당금으로 가중 평균
+  const st = projParams();
+  const divs = C.all.filter((x) => x.annualNet > 0);
+  const divSum = divs.reduce((a, x) => a + x.annualNet, 0);
+  const g = divSum ? divs.reduce((a, x) => a + x.annualNet * st.growthOf(x.ticker), 0) / divSum * 100 : 0;
+  const priceG = st.mode === 'same' ? g : st.mode === 'zero' ? 0 : +st.custom || 0;
+  const stocks = us + acc;
+  const flow = C.annualNet + cashInt;                       // 1년 세후 배당 + 이자
+  const expected = (stocks * priceG / 100 + flow) / total * 100;   // 기대 수익률 = 배당·이자 + 배당 성장(주가)
+  const flowPct = flow / total * 100;
+  const chk = (v, target, label) => {
+    const ok = v >= target, d = v - target;
+    return `<div class="chk-line ${ok ? 'ok' : 'bad'}">${ok ? '✅' : '❌'} ${label} ${target.toFixed(2)}% ${ok ? '이상' : '미만'} <span>(${d >= 0 ? '+' : ''}${d.toFixed(2)}%p)</span></div>`;
+  };
+  const card = (title, v, checks, body, ok) => `<div class="rcard ${ok ? 'ok' : 'bad'}"><div class="r-title">${title}</div><div class="r-val">${v.toFixed(2)}%</div>${checks}<p>${body}</p></div>`;
+  $('#assetSummary').innerHTML = `
+    <div class="alloc"><span><i style="background:#2563eb"></i>미국주식 <b>${wonSign(us)}</b> <small>${share(us)}</small></span>
+      <span><i style="background:#16a34a"></i>연금·ISA <b>${wonSign(acc)}</b> <small>${share(acc)}</small></span>
+      <span><i style="background:#ea580c"></i>현금 (예금·적금·비상금) <b>${wonSign(cash)}</b> <small>${share(cash)}</small></span>
+      <span>총 자산 <b>${wonSign(C.total)}</b></span></div>
+    <div class="rcards">
+      ${card('총 자산 기대 수익률', expected, chk(expected, br, '기준금리+2%p') + chk(expected, inf, '물가상승률'),
+        `총 자산 ${wonSign(C.total)}이 1년에 약 <b>${wonSign(C.total * expected / 100)}</b> 늘어날 것으로 예상돼요. 기준금리+2%p를 지키려면 <b>${wonSign(C.total * br / 100)}</b>, 물가만 따라가려면 ${wonSign(C.total * inf / 100)}가 필요해요.`, expected >= br)}
+      ${card('총 자산 현금흐름 수익률', flowPct, chk(flowPct, inf, '물가상승률'),
+        `1년에 들어오는 세후 배당·이자 <b>${wonSign(flow)}</b> ÷ 총 자산이에요. 물가보다 높으면 원금을 안 쓰고도 물가만큼 쓸 수 있어요.`, flowPct >= inf)}
+      ${card('배당 성장률', g, chk(g, inf, '물가상승률'),
+        `배당금이 매년 늘어나는 속도예요. 물가보다 빠르면 배당의 <b>구매력이 커져요.</b>`, g >= inf)}
+    </div>
+    <div class="cash-line">현금 ${wonSign(cash)}의 세후 수익률은 <b>${cashRate.toFixed(1)}%</b> — 물가 대비 <span class="${cashRate >= inf ? 'pos' : 'neg'}">${cashRate >= inf ? '+' : ''}${(cashRate - inf).toFixed(2)}%p</span> (현금 비중이 커질수록 총 자산 수익률이 낮아져요)</div>
+    <p class="note">기준값: 기준금리 ${base}%, 소비자물가 ${inf}% (data/settings.yml). 총 자산 = 주식(미국주식 + 연금·ISA) + 현금(예금·적금·비상금). 기대 수익률은 세후 배당·이자 + 배당 성장(주가가 배당만큼 오른다고 가정), 현금은 이자만. 배당 성장률은 '종목별 연 배당성장률' 설정의 배당금 가중 평균.</p>`;
 }
 
-/* 예금·적금 편집 */
+/* 예금·적금·현금 표 */
 function renderAssets() {
   const A = S.assets;
-  let h = '';
-  A.cash.forEach((c, i) => {
-    const k = calcCash(c);
-    h += `<div class="asset" data-kind="cash" data-i="${i}">
-      <div class="a-head"><input data-f="name" value="${esc(c.name)}" placeholder="예금/현금 이름"><button class="btn sm" data-del>삭제</button></div>
-      <div class="form-grid">
-        <label>잔액(원)<input type="number" data-f="balance" value="${esc(c.balance)}"></label>
-        <label>연 이자율 %<input type="number" step="0.01" data-f="rate" value="${esc(c.rate)}"></label>
-        <label class="chk"><input type="checkbox" data-f="tax_free" ${c.tax_free ? 'checked' : ''}>비과세</label>
-      </div>
-      <div class="a-calc"><span>실질 금리 <b class="${k.realRate < 0 ? 'up' : ''}">${pct(k.realRate, 2)}</b></span><span>연 이자 ${won(k.annualInterest)}</span></div></div>`;
-  });
-  A.savings.forEach((s, i) => {
-    const k = calcSaving(s);
-    h += `<div class="asset" data-kind="savings" data-i="${i}">
-      <div class="a-head"><input data-f="name" value="${esc(s.name)}" placeholder="적금 이름"><button class="btn sm" data-del>삭제</button></div>
-      <div class="form-grid">
-        <label>월 납입(원)<input type="number" data-f="monthly" value="${esc(s.monthly)}"></label>
-        <label>현재 잔액(원)<input type="number" data-f="balance" value="${esc(s.balance)}" placeholder="자동: ${n0((+s.monthly || 0) * k.paid)}"></label>
-        <label>연 이자율 %<input type="number" step="0.01" data-f="rate" value="${esc(s.rate)}"></label>
-        <label>가입일<input type="date" data-f="start" value="${esc(s.start)}"></label>
-        <label>만기일<input type="date" data-f="maturity" value="${esc(s.maturity)}"></label>
-        <label>정부지원금/월(원)<input type="number" data-f="gov_monthly" value="${esc(s.gov_monthly)}"></label>
-        <label class="chk"><input type="checkbox" data-f="tax_free" ${s.tax_free ? 'checked' : ''}>비과세</label>
-      </div>
-      <div class="a-calc">
-        <span>납입 <b>${k.paid}/${k.total}회</b></span>
-        <span>만기 예상 수령 <b>${won(k.maturityAmt)}</b></span>
-        <span class="muted">원금 ${won((+s.monthly || 0) * k.total)} · 이자(세후) ${won(k.interest * (s.tax_free ? 1 : 0.846))}${k.gov ? ' · 정부지원 ' + won(k.gov) : ''}</span>
-        <span>실질 금리 <b class="${k.realRate < 0 ? 'up' : ''}">${pct(k.realRate, 2)}</b></span>
-      </div></div>`;
-  });
-  $('#assetsEditor').innerHTML = h || '<div class="empty">아직 없어요. ＋ 버튼으로 추가하세요.</div>';
+  const rows = [...A.cash.map((c, i) => ({ kind: 'cash', i, it: c, type: c.type || '현금' })), ...A.savings.map((x, i) => ({ kind: 'savings', i, it: x, type: '적금' }))];
+  const inf = +(set().inflation_pct ?? 0);
+  const inp = (f, v, type = 'number', extra = '') => `<input type="${type}" data-f="${f}" value="${esc(v ?? '')}" ${extra}>`;
+  const body = rows.map(({ kind, i, it, type }) => {
+    const sav = kind === 'savings', k = sav ? calcSaving(it) : null;
+    const after = (+it.rate || 0) * (it.tax_free ? 1 : 0.846), real = after - inf;
+    return `<tr class="asset" data-kind="${kind}" data-i="${i}">
+      <td><button class="xbtn" data-del title="삭제">✕</button></td>
+      <td><select data-f="type">${['예금', '적금', '현금'].map((t) => `<option ${t === type ? 'selected' : ''}>${t}</option>`).join('')}</select></td>
+      <td>${inp('name', it.name, 'text', 'class="w-name"')}</td>
+      <td>${inp('balance', it.balance, 'number', `class="w-num"${sav ? ` placeholder="${n0((+it.monthly || 0) * k.paid)}"` : ''}`)}</td>
+      <td>${inp('rate', it.rate, 'number', 'step="0.01" class="w-rate"' + (type === '현금' ? '' : ''))}</td>
+      <td>${sav ? inp('monthly', it.monthly, 'number', 'class="w-num"') : '<span class="muted">-</span>'}</td>
+      <td>${sav ? inp('start', it.start, 'date') : '<span class="muted">-</span>'}</td>
+      <td>${type === '현금' ? '<span class="muted">-</span>' : inp('maturity', it.maturity, 'date')}</td>
+      <td><input type="checkbox" data-f="tax_free" ${it.tax_free ? 'checked' : ''}></td>
+      <td>${after.toFixed(1)}%</td>
+      <td class="${real >= 0 ? 'pos' : 'neg'}">${real >= 0 ? '+' : ''}${real.toFixed(2)}%p</td>
+      <td>${sav ? inp('gov_monthly', it.gov_monthly, 'number', 'class="w-num"') : '<span class="muted">-</span>'}</td>
+      <td>${sav ? `${k.paid}/${k.total}회` : '<span class="muted">-</span>'}</td>
+      <td>${sav ? `<b>${won(k.maturityAmt)}</b>` : '<span class="muted">-</span>'}</td>
+    </tr>`;
+  }).join('');
+  const sum = rows.reduce((a, r) => a + (r.kind === 'savings' ? calcSaving(r.it).balance : calcCash(r.it).balance), 0);
+  const mon = A.savings.reduce((a, x) => a + (+x.monthly || 0), 0);
+  $('#assetsEditor').innerHTML = rows.length ? `<div class="table-wrap"><table class="asset-table"><thead><tr><th></th><th>유형</th><th>이름</th><th>현재 잔액</th><th>연 이자율 %</th><th>월 납입액</th><th>가입일</th><th>만기일</th><th>비과세</th><th>세후 금리</th><th>실질 금리</th><th>정부지원/월</th><th>납입</th><th>만기 예상 수령</th></tr></thead><tbody>${body}</tbody></table></div>`
+    : '<div class="empty">아직 없어요. ＋ 버튼으로 추가하세요.</div>';
+  $('#assetSum').textContent = `합계 ${wonSign(sum)} · 적금 월 납입 ${wonSign(mon)}`;
 }
 function onAssetInput(e) {
   const box = e.target.closest('.asset'); if (!box) return;
   const list = S.assets[box.dataset.kind], item = list[+box.dataset.i];
   if (e.target.matches('[data-del]')) { list.splice(+box.dataset.i, 1); return assetsChanged(true); }
   const f = e.target.dataset.f; if (!f) return;
+  if (f === 'type') {
+    if (e.type !== 'change') return;
+    const v = e.target.value; list.splice(+box.dataset.i, 1);
+    if (v === '적금') S.assets.savings.push({ name: item.name, monthly: 0, balance: item.balance, start: todayStr(), maturity: item.maturity || '', rate: item.rate, gov_monthly: 0, tax_free: item.tax_free });
+    else S.assets.cash.push({ type: v, name: item.name, balance: item.balance, rate: item.rate, maturity: v === '예금' ? (item.maturity || '') : '', tax_free: item.tax_free });
+    return assetsChanged(true);
+  }
   if (e.target.type === 'checkbox') item[f] = e.target.checked;
   else if (e.target.type === 'number') item[f] = e.target.value === '' ? '' : +e.target.value;
   else item[f] = e.target.value;
@@ -691,10 +715,10 @@ function bind() {
   $('#tokenClear').addEventListener('click', () => { localStorage.removeItem(TOKEN_KEY); $('#tokenDlg').close('cancel'); status('토큰을 삭제했어요.'); });
   $('#btnUpdate').addEventListener('contextmenu', (e) => { e.preventDefault(); openToken(); });
   const ed = $('#assetsEditor');
-  ed.addEventListener('input', (e) => { if (e.target.type !== 'checkbox' && e.target.type !== 'date') onAssetInput(e); });
+  ed.addEventListener('input', (e) => { if (e.target.type !== 'checkbox' && e.target.type !== 'date' && e.target.tagName !== 'SELECT') onAssetInput(e); });
   ed.addEventListener('change', onAssetInput);
   ed.addEventListener('click', (e) => { if (e.target.matches('[data-del]')) onAssetInput(e); });
-  $('#addCash').addEventListener('click', () => { S.assets.cash.push({ name: '', balance: '', rate: 0, tax_free: false }); assetsChanged(true); });
+  $('#addCash').addEventListener('click', () => { S.assets.cash.push({ type: '예금', name: '', balance: '', rate: 0, maturity: '', tax_free: false }); assetsChanged(true); });
   $('#addSaving').addEventListener('click', () => { S.assets.savings.push({ name: '', monthly: 0, balance: '', start: todayStr(), maturity: '', rate: 0, gov_monthly: 0, tax_free: false }); assetsChanged(true); });
   $('#revertAssets').addEventListener('click', () => { localStorage.removeItem(ASSETS_KEY); S.assets = JSON.parse(JSON.stringify(S.assetsRemote)); render(); status('저장된 값으로 되돌렸어요.'); });
   $('#saveAssets').addEventListener('click', saveAssets);
