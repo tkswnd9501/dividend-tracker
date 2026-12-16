@@ -224,11 +224,19 @@ def main() -> int:
         return r
 
     base = f"/channels/{channel}/messages"
+    # 처리 대상: Secrets 의 OWNER_ID + 디스코드 서버 주인 (ID 를 잘못 넣어도 동작하도록)
+    owners = {owner}
+    info = call("GET", f"/channels/{channel}").json()
+    if info.get("guild_id"):
+        g = call("GET", f"/guilds/{info['guild_id']}").json()
+        if g.get("owner_id"):
+            owners.add(g["owner_id"])
+            print(f"서버 주인 ID 와 Secrets 의 DISCORD_OWNER_ID 일치: {g['owner_id'] == owner}")
     msgs = call("GET", base, params={"limit": 50}).json()
+    mine = [m for m in msgs if m.get("author", {}).get("id") in owners and not m.get("author", {}).get("bot")]
+    print(f"최근 메시지 {len(msgs)}개 · 내 메시지 {len(mine)}개 · 글 있는 것 {sum(bool((m.get('content') or '').strip()) for m in mine)}개 · 이미지 있는 것 {sum(bool(m.get('attachments')) for m in mine)}개")
     added = 0
-    for m in reversed(msgs):  # 오래된 것부터
-        if m.get("author", {}).get("id") != owner or m.get("author", {}).get("bot"):
-            continue
+    for m in reversed(mine):  # 오래된 것부터
         if any(x.get("me") and x.get("emoji", {}).get("name") in DONE for x in m.get("reactions", [])):
             continue
         mdate = dt.datetime.fromisoformat(m["timestamp"]).astimezone(KST).date()
