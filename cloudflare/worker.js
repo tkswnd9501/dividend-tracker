@@ -34,9 +34,9 @@ async function check(env, diag = false) {
   const cutoff = Date.now() - 2 * 864e5;
   const msgs = await r.json();
   out.messages = msgs.length;
-  out.mine = msgs.filter((m) => owners.has(m.author?.id) && !m.author?.bot).length;
+  out.mine = msgs.filter((m) => (owners.has(m.author?.id) && !m.author?.bot) || m.webhook_id).length;
   const pending = msgs.filter((m) =>
-    owners.has(m.author?.id) && !m.author?.bot &&
+    ((owners.has(m.author?.id) && !m.author?.bot) || m.webhook_id) &&
     new Date(m.timestamp).getTime() > cutoff &&
     ((m.attachments || []).length || (m.content || '').trim()) &&
     !(m.reactions || []).some((x) => x.me && DONE.includes(x.emoji?.name)));

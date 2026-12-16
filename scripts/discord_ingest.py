@@ -233,7 +233,8 @@ def main() -> int:
             owners.add(g["owner_id"])
             print(f"서버 주인 ID 와 Secrets 의 DISCORD_OWNER_ID 일치: {g['owner_id'] == owner}")
     msgs = call("GET", base, params={"limit": 50}).json()
-    mine = [m for m in msgs if m.get("author", {}).get("id") in owners and not m.get("author", {}).get("bot")]
+    # 내가 쓴 메시지 + 이 채널 웹훅으로 들어온 메시지(휴대폰 MacroDroid 가 토스 알림을 전달)
+    mine = [m for m in msgs if (m.get("author", {}).get("id") in owners and not m.get("author", {}).get("bot")) or m.get("webhook_id")]
     print(f"최근 메시지 {len(msgs)}개 · 내 메시지 {len(mine)}개 · 글 있는 것 {sum(bool((m.get('content') or '').strip()) for m in mine)}개 · 이미지 있는 것 {sum(bool(m.get('attachments')) for m in mine)}개")
     added = 0
     for m in reversed(mine):  # 오래된 것부터
