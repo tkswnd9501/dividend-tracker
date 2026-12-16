@@ -90,3 +90,5 @@ td small.muted{font-size:11.5px}
 .tax-boxes{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:14px}
 .tbox{border:1px solid var(--line);border-radius:12px;padding:10px 12px}
 .tbox small{display:block;color:var(--muted);font-size:12px}.tbox b{font-size:16px}
+.top .title{display:flex;align-items:baseline;gap:4px 12px;flex-wrap:wrap;min-width:0}
+.top .sub{font-size:12.5px}

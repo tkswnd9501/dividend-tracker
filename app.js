@@ -198,7 +198,7 @@ function render() {
   const C = compute();
   S.C = C;
   const up = S.prices.updated;
-  $('#updated').textContent = up ? `시세 ${up.replace('T', ' ').slice(0, 16)} 기준 · 환율 ${fx() ? n0(fx()) + '원' : '-'}` : '시세 데이터가 아직 없어요. ↻ 시세 업데이트를 눌러주세요.';
+  renderUpdated();
   document.querySelectorAll('.repoName').forEach((e) => { e.textContent = CFG.repo; });
 
   // 요약
@@ -216,6 +216,32 @@ function render() {
   $('#editDivLink').href = `https://github.com/${CFG.owner}/${CFG.repo}/edit/${CFG.branch}/data/dividends.csv`;
 }
 
+// 상단: "시세 12. 16. 오전 08:17 (6시간 전) · 미국장 🌙 닫힘"
+function usMarket() {
+  const et = new Date(new Date().toLocaleString('en-US', { timeZone: 'America/New_York' }));
+  const d = et.getDay(), m = et.getHours() * 60 + et.getMinutes();
+  if (d === 0 || d === 6) return ['🌙', '닫힘'];
+  if (m >= 570 && m < 960) return ['☀️', '열림'];
+  if (m >= 240 && m < 570) return ['🌅', '프리장'];
+  if (m >= 960 && m < 1200) return ['🌆', '애프터장'];
+  return ['🌙', '닫힘'];
+}
+function ago(t) {
+  const s = (Date.now() - t) / 1000;
+  if (s < 60) return '방금';
+  if (s < 3600) return Math.floor(s / 60) + '분 전';
+  if (s < 86400) return Math.floor(s / 3600) + '시간 전';
+  return Math.floor(s / 86400) + '일 전';
+}
+function renderUpdated() {
+  const up = S.prices && S.prices.updated, el = $('#updated');
+  if (!up) { el.textContent = '시세 데이터가 아직 없어요. ↻ 시세 업데이트를 눌러주세요.'; return; }
+  const t = new Date(up);
+  const when = t.toLocaleString('ko-KR', { timeZone: 'Asia/Seoul', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+  const [icon, state] = usMarket();
+  el.innerHTML = `시세 ${when} (${ago(t)}) · 미국장 ${icon} ${state}${fx() ? ` · 환율 ${n0(fx())}원` : ''}`;
+}
+setInterval(() => { if (S.prices) renderUpdated(); }, 60000);
 const wonSign = (v) => (v == null || !isFinite(v)) ? '-' : '₩' + Math.round(v).toLocaleString('ko-KR');
 const yAge = (r) => r ? `${r.year}년${r.age ? ` (${r.age}세)` : ''}` : null;
 // 지금 쓸 수 있는 월 배당(세후): 미국주식 세후 + ISA(9.9%) + 연금저축(수령 나이 이후만)
