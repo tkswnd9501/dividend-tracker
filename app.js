@@ -202,14 +202,23 @@ function render() {
   renderUpdated();
   document.querySelectorAll('.repoName').forEach((e) => { e.textContent = CFG.repo; });
 
-  // 요약
-  $('#sTotal').textContent = big(C.total);
-  $('#sStocks').textContent = big(C.stocks);
-  const g = C.valuedWithCost - C.cost;
-  $('#sStocksGain').innerHTML = C.cost ? `<span class="${cls(g)}">${g > 0 ? '+' : ''}${n0(g)} (${pct(g / C.cost * 100)})</span>` : '';
-  $('#sAnnual').textContent = won(C.annualNet);
-  $('#sMonthly').textContent = won(C.annualNet / 12);
-  $('#sReceived').textContent = won(C.receivedTotal);
+  // 요약 카드 (원본과 같은 표기)
+  const rate = fx() || 0, usdF = (v) => '$' + (v || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const sh = (v) => C.total ? Math.round(v / C.total * 100) : 0;
+  $('#sTotal').textContent = wonSign(C.total);
+  $('#sTotalSub').textContent = `주식 ${wonSign(C.stocks)} (${sh(C.stocks)}%) · 현금 ${wonSign(C.cash)} (${sh(C.cash)}%)`;
+  $('#sStocks').textContent = wonSign(C.stocks);
+  const stocksUsd = C.all.reduce((a, x) => a + (x.valueUsd != null ? x.valueUsd : rate ? (x.value || 0) / rate : 0), 0);
+  const withU = C.all.filter((x) => x.gainUsd != null), gU = withU.reduce((a, x) => a + x.gainUsd, 0), cU = withU.reduce((a, x) => a + x.cost_usd, 0);
+  $('#sStocksSub').innerHTML = `${usdF(stocksUsd)}${withU.length ? ` · 손익 <span class="${cls(gU)}">${gU >= 0 ? '+' : '-'}${usdF(Math.abs(gU))} (${pct(cU ? gU / cU * 100 : 0, 2)})</span>` : ''}`;
+  $('#sAnnual').textContent = wonSign(C.annualNet);
+  $('#sAnnualSub').textContent = rate ? usdF(C.annualNet / rate) : '';
+  $('#sMonthly').textContent = wonSign(C.annualNet / 12);
+  $('#sMonthlySub').textContent = `포트폴리오 배당률(세후) ${C.stocks ? (C.annualNet / C.stocks * 100).toFixed(1) : '0.0'}%`;
+  $('#sReceived').textContent = wonSign(C.receivedTotal);
+  const rK = S.dividends.filter((d) => (d.currency || 'USD').toUpperCase() !== 'USD').reduce((a, d) => a + (+d.amount || 0), 0);
+  const rU = S.dividends.filter((d) => (d.currency || 'USD').toUpperCase() === 'USD').reduce((a, d) => a + (+d.amount || 0), 0);
+  $('#sReceivedSub').textContent = `${S.dividends.length}건 · 원화 ${wonSign(rK)} · 달러 ${usdF(rU)}`;
 
   renderHistory(C); renderAssets();
   renderHoldings(C); renderAccounts(C); renderMonthly(C); renderReceived(C);
