@@ -1,14 +1,14 @@
 {
- "updated": "2026-12-19T00:16+09:00",
- "fx": 1344.6400146484375,
+ "updated": "2026-12-19T00:59+09:00",
+ "fx": 1342.760009765625,
  "fx_by_date": {
   "2026-12-15": 1323.239990234375,
-  "2026-12-18": 1344.6400146484375
+  "2026-12-18": 1342.760009765625
  },
  "tickers": {
   "DIVO": {
    "name": "DIVO",
-   "price": 44.290000915527344,
+   "price": 44.54499816894531,
    "prev_close": 44.08000183105469,
    "currency": "USD",
    "ttm_dps": 2.993,
@@ -78,7 +78,7 @@
   },
   "QQQM": {
    "name": "QQQM",
-   "price": 274.5,
+   "price": 276.5899963378906,
    "prev_close": 274.8399963378906,
    "currency": "USD",
    "ttm_dps": 1.316,
@@ -108,7 +108,7 @@
   },
   "SCHD": {
    "name": "SCHD",
-   "price": 33.994998931884766,
+   "price": 34.20989990234375,
    "prev_close": 33.689998626708984,
    "currency": "USD",
    "ttm_dps": 1.057,
@@ -138,7 +138,7 @@
   },
   "SPYI": {
    "name": "SPYI",
-   "price": 49.779998779296875,
+   "price": 50.095001220703125,
    "prev_close": 49.599998474121094,
    "currency": "USD",
    "ttm_dps": 6.317,
@@ -208,7 +208,7 @@
   },
   "VOO": {
    "name": "VOO",
-   "price": 663.3300170898438,
+   "price": 667.97998046875,
    "prev_close": 660.9500122070312,
    "currency": "USD",
    "ttm_dps": 7.428,
@@ -235,6 +235,106 @@
     }
    ],
    "div_cagr_5y": 0.05914393279539998
+  },
+  "360750.KS": {
+   "name": "TIGER 미국S&P500",
+   "price": 23790.0,
+   "prev_close": 23430.0,
+   "currency": "KRW",
+   "ttm_dps": 253.0,
+   "events": [
+    {
+     "ex_date": "2026-01-29",
+     "amount": 65.0,
+     "pay_month": 2
+    },
+    {
+     "ex_date": "2026-04-29",
+     "amount": 62.0,
+     "pay_month": 5
+    },
+    {
+     "ex_date": "2026-07-30",
+     "amount": 66.0,
+     "pay_month": 8
+    },
+    {
+     "ex_date": "2026-10-29",
+     "amount": 60.0,
+     "pay_month": 11
+    }
+   ],
+   "div_cagr_5y": 0.21913948460403287
+  },
+  "458730.KS": {
+   "name": "TIGER 미국배당다우존스",
+   "price": 14405.0,
+   "prev_close": 14205.0,
+   "currency": "KRW",
+   "ttm_dps": 431.0,
+   "events": [
+    {
+     "ex_date": "2025-12-29",
+     "amount": 40.0,
+     "pay_month": 1
+    },
+    {
+     "ex_date": "2026-01-29",
+     "amount": 32.0,
+     "pay_month": 2
+    },
+    {
+     "ex_date": "2026-02-26",
+     "amount": 38.0,
+     "pay_month": 3
+    },
+    {
+     "ex_date": "2026-03-30",
+     "amount": 36.0,
+     "pay_month": 4
+    },
+    {
+     "ex_date": "2026-04-29",
+     "amount": 33.0,
+     "pay_month": 5
+    },
+    {
+     "ex_date": "2026-05-28",
+     "amount": 36.0,
+     "pay_month": 6
+    },
+    {
+     "ex_date": "2026-06-29",
+     "amount": 45.0,
+     "pay_month": 7
+    },
+    {
+     "ex_date": "2026-07-30",
+     "amount": 37.0,
+     "pay_month": 8
+    },
+    {
+     "ex_date": "2026-08-28",
+     "amount": 30.0,
+     "pay_month": 9
+    },
+    {
+     "ex_date": "2026-09-29",
+     "amount": 39.0,
+     "pay_month": 10
+    },
+    {
+     "ex_date": "2026-10-29",
+     "amount": 35.0,
+     "pay_month": 11
+    },
+    {
+     "ex_date": "2026-11-27",
+     "amount": 30.0,
+     "pay_month": 12
+    }
+   ],
+   "div_cagr_5y": -0.02934537246049662
   }
  }
 }
