@@ -122,7 +122,26 @@ def months_paid(start: str, today: dt.date, total: int) -> int:
 
 def cash_total(today: dt.date) -> float:
     a = load_yaml("assets.yml")
-    total = sum(float(c.get("balance") or 0) for c in a.get("cash") or [])
+    total = 0.0
+    for c in a.get("cash") or []:
+        bal = float(c.get("balance") or 0)
+        m, as_of = float(c.get("monthly") or 0), c.get("as_of")
+        if m and as_of:  # 매달 pay_day 일에 monthly 원씩 자동 납입
+            d0, day = dt.date.fromisoformat(str(as_of)), int(c.get("pay_day") or 25)
+            y, mo = d0.year, d0.month
+            while True:
+                try:
+                    d = dt.date(y, mo, min(day, 28) if mo == 2 else min(day, 30) if mo in (4, 6, 9, 11) else day)
+                except ValueError:
+                    d = dt.date(y, mo, 28)
+                if d > d0 and d <= today:
+                    bal += m
+                elif d > today:
+                    break
+                mo += 1
+                if mo > 12:
+                    y, mo = y + 1, 1
+        total += bal
     for s in a.get("savings") or []:
         if s.get("balance") not in (None, ""):
             total += float(s["balance"])

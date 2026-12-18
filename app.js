@@ -113,7 +113,8 @@ function normPos(x) { return { ...x, ticker: String(x.ticker), shares: +x.shares
 function normAssets(a) {
   a = a || {};
   return {
-    cash: (a.cash || []).map((c) => ({ type: c.type === '예금' ? '예금' : '현금', name: c.name || '', balance: c.balance ?? '', rate: c.rate ?? 0, maturity: dstr(c.maturity), tax_free: !!c.tax_free })),
+    cash: (a.cash || []).map((c) => ({ type: c.type === '예금' ? '예금' : '현금', name: c.name || '', balance: c.balance ?? '', rate: c.rate ?? 0, maturity: dstr(c.maturity), tax_free: !!c.tax_free,
+      ...(c.monthly ? { monthly: +c.monthly, pay_day: +c.pay_day || 25, as_of: dstr(c.as_of) } : {}) })),
     savings: (a.savings || []).map((s) => ({
       name: s.name || '', monthly: s.monthly ?? 0, balance: s.balance ?? '', start: dstr(s.start), maturity: dstr(s.maturity),
       rate: s.rate ?? 0, gov_monthly: s.gov_monthly ?? 0, tax_free: !!s.tax_free })),
@@ -169,9 +170,19 @@ function calcSaving(s) {
   const realRate = (+s.rate || 0) * (1 - tax) - (set().inflation_pct ?? 0);
   return { balance, paid, total, interest, gov, maturityAmt, realRate };
 }
+// 매달 자동이체가 들어가는 통장(주택청약 등): as_of 이후 지난 납입일 수만큼 더함
+function cashBalance(c) {
+  const base = +c.balance || 0, m = +c.monthly || 0;
+  if (!m || !c.as_of) return base;
+  const day = +c.pay_day || 25, a = new Date(dstr(c.as_of)), now = new Date(todayStr());
+  let n = 0, d = new Date(a.getFullYear(), a.getMonth(), day);
+  if (d <= a) d = new Date(a.getFullYear(), a.getMonth() + 1, day);
+  while (d <= now && n < 1200) { n++; d = new Date(d.getFullYear(), d.getMonth() + 1, day); }
+  return base + m * n;
+}
 function calcCash(c) {
-  const tax = c.tax_free ? 0 : 0.154;
-  return { balance: +c.balance || 0, realRate: (+c.rate || 0) * (1 - tax) - (set().inflation_pct ?? 0), annualInterest: (+c.balance || 0) * (+c.rate || 0) / 100 };
+  const tax = c.tax_free ? 0 : 0.154, bal = cashBalance(c);
+  return { balance: bal, realRate: (+c.rate || 0) * (1 - tax) - (set().inflation_pct ?? 0), annualInterest: bal * (+c.rate || 0) / 100 };
 }
 
 function compute() {
@@ -371,9 +382,9 @@ function renderAssets() {
       <td><button class="xbtn" data-del title="삭제">✕</button></td>
       <td><select data-f="type">${['예금', '적금', '현금'].map((t) => `<option ${t === type ? 'selected' : ''}>${t}</option>`).join('')}</select></td>
       <td>${inp('name', it.name, 'text', 'class="w-name"')}</td>
-      <td>${inp('balance', it.balance, 'number', `class="w-num"${sav ? ` placeholder="${n0((+it.monthly || 0) * k.paid)}"` : ''}`)}</td>
+      <td>${inp('balance', it.balance, 'number', `class="w-num"${sav ? ` placeholder="${n0((+it.monthly || 0) * k.paid)}"` : ''}`)}${!sav && it.monthly && cashBalance(it) !== +it.balance ? `<br><small class="muted">→ 지금 ${n0(cashBalance(it))}</small>` : ''}</td>
       <td>${inp('rate', it.rate, 'number', 'step="0.01" class="w-rate"' + (type === '현금' ? '' : ''))}</td>
-      <td>${sav ? inp('monthly', it.monthly, 'number', 'class="w-num"') : '<span class="muted">-</span>'}</td>
+      <td>${sav || type === '예금' ? inp('monthly', it.monthly, 'number', 'class="w-num"') : '<span class="muted">-</span>'}${!sav && it.monthly ? `<br><small class="muted">매달 ${it.pay_day || 25}일</small>` : ''}</td>
       <td>${sav ? inp('start', it.start, 'date') : '<span class="muted">-</span>'}</td>
       <td>${type === '현금' ? '<span class="muted">-</span>' : inp('maturity', it.maturity, 'date')}</td>
       <td><input type="checkbox" data-f="tax_free" ${it.tax_free ? 'checked' : ''}></td>
@@ -385,10 +396,10 @@ function renderAssets() {
     </tr>`;
   }).join('');
   const sum = rows.reduce((a, r) => a + (r.kind === 'savings' ? calcSaving(r.it).balance : calcCash(r.it).balance), 0);
-  const mon = A.savings.reduce((a, x) => a + (+x.monthly || 0), 0);
+  const mon = A.savings.reduce((a, x) => a + (+x.monthly || 0), 0) + A.cash.reduce((a, x) => a + (+x.monthly || 0), 0);
   $('#assetsEditor').innerHTML = rows.length ? `<div class="table-wrap"><table class="asset-table"><thead><tr><th></th><th>유형</th><th>이름</th><th>현재 잔액</th><th>연 이자율 %</th><th>월 납입액</th><th>가입일</th><th>만기일</th><th>비과세</th><th>세후 금리</th><th>실질 금리</th><th>정부지원/월</th><th>납입</th><th>만기 예상 수령</th></tr></thead><tbody>${body}</tbody></table></div>`
     : '<div class="empty">아직 없어요. ＋ 버튼으로 추가하세요.</div>';
-  $('#assetSum').textContent = `합계 ${wonSign(sum)} · 적금 월 납입 ${wonSign(mon)}`;
+  $('#assetSum').textContent = `합계 ${wonSign(sum)} · 월 납입 ${wonSign(mon)}`;
 }
 function onAssetInput(e) {
   const box = e.target.closest('.asset'); if (!box) return;
@@ -401,6 +412,10 @@ function onAssetInput(e) {
     if (v === '적금') S.assets.savings.push({ name: item.name, monthly: 0, balance: item.balance, start: todayStr(), maturity: item.maturity || '', rate: item.rate, gov_monthly: 0, tax_free: item.tax_free });
     else S.assets.cash.push({ type: v, name: item.name, balance: item.balance, rate: item.rate, maturity: v === '예금' ? (item.maturity || '') : '', tax_free: item.tax_free });
     return assetsChanged(true);
+  }
+  if (box.dataset.kind === 'cash' && (f === 'balance' || f === 'monthly')) {
+    if (f === 'balance' || !item.as_of) item.as_of = todayStr();
+    if (f === 'monthly' && !item.pay_day) item.pay_day = 25;
   }
   if (e.target.type === 'checkbox') item[f] = e.target.checked;
   else if (e.target.type === 'number') item[f] = e.target.value === '' ? '' : +e.target.value;

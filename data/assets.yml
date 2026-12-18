@@ -1,12 +1,23 @@
 # 예금 · 적금 · 현금
 # 사이트의 "예금 · 적금 · 현금" 칸에서 고치고 💾 저장을 누르면 이 파일이 자동으로 바뀝니다.
 #
-# cash   : name, balance(원), rate(연 %), tax_free(비과세 여부)
+# cash   : type(예금/현금), name, balance(원), rate(연 %), tax_free(비과세 여부)
+#          monthly·pay_day·as_of: 매달 pay_day 일에 monthly 원씩 들어가는 통장(예: 주택청약)은
+#          as_of 날짜 잔액(balance)에서 자동으로 더해짐
 # savings: name, monthly(월 납입), balance(현재 잔액, 비우면 납입 회차로 자동 계산),
 #          start / maturity(YYYY-MM-DD), rate(연 %), gov_monthly(정부지원금/월),
 #          tax_free(비과세면 true, 아니면 이자소득세 15.4% 차감)
 
-cash: []
+cash:
+  - type: 예금
+    name: 주택청약
+    balance: 6660000
+    rate: 3.1
+    maturity:
+    tax_free: false
+    monthly: 30000
+    pay_day: 25
+    as_of: "2026-12-18"
 
 savings:
   - name: 청년미래저축
