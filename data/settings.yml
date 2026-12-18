@@ -24,7 +24,7 @@ projection:
   income_tickers: [SPYI, DIVO]      # 커버드콜·고배당 ETF: 분배금이 거의 안 늘어서 성장률 기본 1%
   pv_inflation_pct: 2.5             # 목표 '현재가치 기준' 계산용 물가
   pension_monthly_krw: 0            # 연금저축 월 납입
-  isa_monthly_krw: 0                # ISA (서민형) 월 납입
+  isa_monthly_krw: 50000            # ISA 월 납입 (삼성증권 적립식)
   convert_accounts: true            # 계좌 잔고를 배당 ETF 로 전환한 것으로 계산
   convert_yield_pct: 3.0            # 전환 시 분배율 %
 
@@ -38,3 +38,9 @@ auto_buys:
   - { ticker: SPYI, amount_krw: 1000, start: "2026-11-04" }
   - { ticker: DIVO, amount_krw: 1000, start: "2026-11-04" }
   - { ticker: QQQM, amount_krw: 1000, start: "2026-12-15" }
+
+# 매달 N일 적립식 (원화 ETF, 국내 증권사). 그 달 N일(휴일이면 다음 거래일) 종가로 산 것으로 추정해 기록합니다.
+# 끝내려면 end: "YYYY-MM-DD" 를 붙이세요.
+monthly_buys:
+  - { ticker: 360750.KS, name: TIGER 미국S&P500,        amount_krw: 30000, day: 26, start: "2026-12-26", account: ISA }
+  - { ticker: 458730.KS, name: TIGER 미국배당다우존스, amount_krw: 20000, day: 26, start: "2026-12-26", account: ISA }

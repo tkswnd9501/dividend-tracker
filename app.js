@@ -12,7 +12,7 @@ const CFG = { owner: 'tkswnd9501', repo: 'dividend-tracker', branch: 'main', wor
 })();
 const TOKEN_KEY = 'dt_token';
 const ASSETS_KEY = 'dt_assets_local';
-const PROJ_KEY = 'dt_projection_v2';   // v2: 현실적 기본값 (이전에 저장된 입력값은 초기화)
+const PROJ_KEY = 'dt_projection_v3';   // v3: ISA 월 적립 기본값 반영 (이전에 저장된 입력값은 초기화)
 const API = `https://api.github.com/repos/${CFG.owner}/${CFG.repo}`;
 
 // 화면에 없는 칸이 있어도(예: 새 버전 배포 직후 캐시) 멈추지 않도록 빈 요소를 돌려줌
@@ -100,14 +100,18 @@ async function loadAll() {
     history: parseCSV(hist),
     autobuys: parseCSV(ab).map((r) => ({ ...r, amount_krw: +r.amount_krw, shares: +r.shares, price_usd: +r.price_usd, fx: +r.fx, add: r.add !== '0' })),
   };
-  // 자동 매수분을 보유 수량에 더하기
-  S.autobuys.filter((r) => r.add).forEach((r) => {
-    let pos = S.holdings.find((x) => x.ticker === r.ticker);
-    if (!pos) { pos = normPos({ ticker: r.ticker, name: r.ticker, shares: 0, cost_krw: 0 }); S.holdings.push(pos); }
-    pos.shares += r.shares; pos.cost_krw = (pos.cost_krw || 0) + r.amount_krw; if (pos.cost_usd != null || !pos.cost_krw) pos.cost_usd = (pos.cost_usd || 0) + r.amount_krw / r.fx; pos.autoShares = (pos.autoShares || 0) + r.shares;
-  });
   S.pension = (S.accounts.pension || []).map((x) => normPos({ ...x, account: '연금저축' }));
   S.isa = (S.accounts.isa || []).map((x) => normPos({ ...x, account: 'ISA' }));
+  // 자동 매수분을 보유 수량에 더하기 (account 가 있으면 ISA·연금저축 계좌로)
+  const mNames = {}; (set().monthly_buys || []).forEach((m) => { mNames[String(m.ticker)] = m.name; });
+  S.autobuys.filter((r) => r.add).forEach((r) => {
+    const list = r.account === 'ISA' ? S.isa : r.account ? S.pension : S.holdings, krwOnly = !!r.account;
+    let pos = list.find((x) => x.ticker === r.ticker);
+    if (!pos) { pos = normPos({ ticker: r.ticker, name: mNames[r.ticker] || r.ticker, shares: 0, cost_krw: 0, ...(r.account ? { account: r.account === 'ISA' ? 'ISA' : '연금저축' } : {}) }); list.push(pos); }
+    pos.shares += r.shares; pos.cost_krw = (pos.cost_krw || 0) + r.amount_krw;
+    if (!krwOnly && (pos.cost_usd != null || !pos.cost_krw)) pos.cost_usd = (pos.cost_usd || 0) + r.amount_krw / r.fx;
+    pos.autoShares = (pos.autoShares || 0) + r.shares;
+  });
 }
 function normPos(x) { return { ...x, ticker: String(x.ticker), shares: +x.shares || 0, cost_krw: x.cost_krw == null ? null : +x.cost_krw, cost_usd: x.cost_usd == null ? null : +x.cost_usd }; }
 function normAssets(a) {
@@ -680,23 +684,29 @@ function renderDividends(C) {
 
 /* 자동 매수 */
 function renderAutobuys() {
-  const plans = set().auto_buys || [], rows = S.autobuys || [];
-  if (!plans.length) { $('#autoBuys').innerHTML = '<div class="empty">data/settings.yml 의 auto_buys 에 자동 매수 계획을 적으면 기록돼요.</div>'; return; }
-  const by = {};
-  rows.forEach((r) => { const b = by[r.ticker] = by[r.ticker] || { n: 0, krw: 0, usd: 0, sh: 0 }; b.n++; b.krw += r.amount_krw; b.usd += r.amount_krw / r.fx; b.sh += r.shares; });
-  const sum = rows.reduce((a, r) => a + r.amount_krw, 0), sumU = rows.reduce((a, r) => a + r.amount_krw / r.fx, 0);
-  $('#autoBuys').innerHTML = `<div class="table-wrap"><table><thead><tr><th>종목</th><th>하루</th><th>시작</th><th>횟수</th><th>누적 금액</th><th>누적 수량</th><th>현재 가치</th><th>손익</th></tr></thead><tbody>${plans.map((p) => {
+  const daily = set().auto_buys || [], monthly = (set().monthly_buys || []).map((m) => ({ ...m, monthly: true }));
+  const plans = [...daily, ...monthly], rows = S.autobuys || [];
+  if (!plans.length) { $('#autoBuys').innerHTML = '<div class="empty">data/settings.yml 의 auto_buys(매일) · monthly_buys(매달)에 자동 매수 계획을 적으면 기록돼요.</div>'; return; }
+  const isK = (r) => !!r.account || +r.fx === 1;
+  const rU = (r) => isK(r) ? 0 : r.amount_krw / r.fx;
+  const sum = rows.reduce((a, r) => a + r.amount_krw, 0), sumU = rows.reduce((a, r) => a + rU(r), 0), anyK = rows.some(isK);
+  $('#autoBuys').innerHTML = `<div class="table-wrap"><table><thead><tr><th>종목</th><th>금액</th><th>시작</th><th>횟수</th><th>누적 금액</th><th>누적 수량</th><th>현재 가치</th><th>손익</th></tr></thead><tbody>${plans.map((p) => {
     // 같은 종목도 금액을 바꾼 구간(start~end)별로 따로 합산
-    const st0 = dstr(p.start), en0 = p.end ? dstr(p.end) : '9999-12-31';
-    const b = rows.filter((r) => r.ticker === String(p.ticker) && r.date >= st0 && r.date <= en0)
-      .reduce((a, r) => ({ n: a.n + 1, krw: a.krw + r.amount_krw, usd: a.usd + r.amount_krw / r.fx, sh: a.sh + r.shares }), { n: 0, krw: 0, usd: 0, sh: 0 }), t = tinfo(p.ticker);
-    const val = t?.price ? b.sh * t.price * (t.currency === 'USD' ? (fx() || 0) : 1) : null;
-    const valU = t?.price && t.currency === 'USD' ? b.sh * t.price : null, gU = valU != null ? valU - b.usd : null;
+    const st0 = dstr(p.start), en0 = p.end ? dstr(p.end) : '9999-12-31', k = !!p.monthly;
+    const b = rows.filter((r) => r.ticker === String(p.ticker) && r.date >= st0 && r.date <= en0 && !!r.account === k)
+      .reduce((a, r) => ({ n: a.n + 1, krw: a.krw + r.amount_krw, usd: a.usd + rU(r), sh: a.sh + r.shares }), { n: 0, krw: 0, usd: 0, sh: 0 }), t = tinfo(p.ticker);
+    const usdT = t?.currency === 'USD' && !k;
+    const val = t?.price ? b.sh * t.price * (usdT ? (fx() || 0) : 1) : null;
+    const valU = t?.price && usdT ? b.sh * t.price : null, gU = valU != null ? valU - b.usd : null;
     const useU = CUR === 'USD' && gU != null;
-    return `<tr><td class="tk">${esc(p.ticker)}${p.end ? '<small>~' + esc(dstr(p.end)) + ' 종료</small>' : ''}</td><td>${won(+p.amount_krw)}</td><td>${esc(dstr(p.start))}</td><td>${b.n}회</td><td>${dual({ krw: b.krw, usd: b.usd })}</td><td>${+b.sh.toFixed(6)}</td><td>${val == null ? '-' : dual({ krw: val, usd: valU })}</td><td class="${cls(useU ? gU : (val ?? b.krw) - b.krw)}">${val == null ? '-' : dual({ krw: val - b.krw, usd: gU, signed: true })}<br><small>${useU && b.usd ? pct(gU / b.usd * 100) : b.krw && val != null ? pct((val / b.krw - 1) * 100) : ''}</small></td></tr>`;
-  }).join('')}</tbody><tfoot><tr><td>합계</td><td>${won(plans.filter((p) => !p.end).reduce((a, p) => a + (+p.amount_krw || 0), 0))}</td><td></td><td></td><td>${dual({ krw: sum, usd: sumU })}</td><td></td><td></td><td></td></tr></tfoot></table></div>
-  ${rows.length ? `<details class="growth"><summary>최근 매수 내역 (${rows.length}건)</summary><div class="table-wrap"><table><thead><tr><th>날짜(미국)</th><th>종목</th><th>금액</th><th>시가</th><th>환율</th><th>수량</th></tr></thead><tbody>${rows.slice(-40).reverse().map((r) =>
-    `<tr><td>${esc(r.date)}${r.src === 'actual' ? ' <span class="pill">실제</span>' : ''}</td><td class="tk">${esc(r.ticker)}</td><td>${dual({ krw: r.amount_krw, rate: r.fx })}</td><td>${dual({ usd: r.price_usd, rate: r.fx })}</td><td>${n0(r.fx)}</td><td>${+r.shares.toFixed(8)}</td></tr>`).join('')}</tbody></table></div></details>` : ''}`;
+    const D = (o) => usdT ? dual(o) : won(o.krw);
+    const label = k ? `${esc(p.name || p.ticker)}<small>${esc(p.ticker)} · ${esc(p.account || 'ISA')}</small>` : esc(p.ticker);
+    const amt = k ? `${won(+p.amount_krw)}<br><small>매달 ${+p.day || 1}일</small>` : `${won(+p.amount_krw)}<br><small>매일</small>`;
+    return `<tr><td class="tk">${label}${p.end ? '<small>~' + esc(dstr(p.end)) + ' 종료</small>' : ''}</td><td>${amt}</td><td>${esc(dstr(p.start))}</td><td>${b.n}회</td><td>${D({ krw: b.krw, usd: b.usd })}</td><td>${+b.sh.toFixed(6)}</td><td>${val == null ? '-' : D({ krw: val, usd: valU })}</td><td class="${cls(useU ? gU : (val ?? b.krw) - b.krw)}">${val == null || !b.n ? '-' : usdT ? dual({ krw: val - b.krw, usd: gU, signed: true }) : won(val - b.krw)}<br><small>${!b.n ? '' : useU && b.usd ? pct(gU / b.usd * 100) : b.krw && val != null ? pct((val / b.krw - 1) * 100) : ''}</small></td></tr>`;
+  }).join('')}</tbody><tfoot><tr><td>합계</td><td>${won(daily.filter((p) => !p.end).reduce((a, p) => a + (+p.amount_krw || 0), 0))}<br><small>매일</small>${monthly.some((p) => !p.end) ? `<br>${won(monthly.filter((p) => !p.end).reduce((a, p) => a + (+p.amount_krw || 0), 0))}<br><small>매달</small>` : ''}</td><td></td><td></td><td>${anyK ? won(sum) : dual({ krw: sum, usd: sumU })}</td><td></td><td></td><td></td></tr></tfoot></table></div>
+  ${rows.length ? `<details class="growth"><summary>최근 매수 내역 (${rows.length}건)</summary><div class="table-wrap"><table><thead><tr><th>날짜</th><th>종목</th><th>금액</th><th>가격</th><th>환율</th><th>수량</th></tr></thead><tbody>${[...rows].sort((x, y) => x.date < y.date ? -1 : x.date > y.date ? 1 : 0).slice(-40).reverse().map((r) => isK(r)
+    ? `<tr><td>${esc(r.date)} <span class="pill">${esc(r.account || 'KRW')}</span>${r.src === 'actual' ? ' <span class="pill">실제</span>' : ''}</td><td class="tk">${esc(r.ticker)}</td><td>${won(r.amount_krw)}</td><td>${won(r.price_usd)}</td><td>-</td><td>${+r.shares.toFixed(8)}</td></tr>`
+    : `<tr><td>${esc(r.date)}${r.src === 'actual' ? ' <span class="pill">실제</span>' : ''}</td><td class="tk">${esc(r.ticker)}</td><td>${dual({ krw: r.amount_krw, rate: r.fx })}</td><td>${dual({ usd: r.price_usd, rate: r.fx })}</td><td>${n0(r.fx)}</td><td>${+r.shares.toFixed(8)}</td></tr>`).join('')}</tbody></table></div></details>` : ''}`;
 }
 
 /* ───────── GitHub 연동 ───────── */

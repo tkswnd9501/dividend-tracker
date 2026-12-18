@@ -212,11 +212,36 @@ def auto_buys(fxs: pd.Series, today: dt.date) -> list[dict]:
     return rows
 
 
+def monthly_buys(today: dt.date) -> list[dict]:
+    """settings.yml 의 monthly_buys (ISA 등 매달 N일 적립식, 원화 ETF) → 그 달 N일 이후 첫 거래일 종가로 산 것으로 추정."""
+    plans = load_yaml("settings.yml").get("monthly_buys") or []
+    rows = []
+    for p in plans:
+        sym, amt, day = str(p["ticker"]), float(p.get("amount_krw") or 0), int(p.get("day") or 1)
+        start = dt.date.fromisoformat(str(p["start"]))
+        end = dt.date.fromisoformat(str(p["end"])) if p.get("end") else today
+        if amt <= 0 or start > end:
+            continue
+        h = yf.Ticker(sym).history(start=start.isoformat(), end=(end + dt.timedelta(days=1)).isoformat(), auto_adjust=False)
+        days = [(pd.Timestamp(i).date(), num(r.get("Close"))) for i, r in h.iterrows()]
+        y, m = start.year, start.month
+        while dt.date(y, m, 1) <= end:
+            target = dt.date(y, m, min(day, 28 if m == 2 else 30 if m in (4, 6, 9, 11) else 31))
+            hit = next(((d, c) for d, c in days if d >= target and d >= start and c), None)
+            if hit and hit[0] <= end and hit[0] - target < dt.timedelta(days=7):   # 휴일이면 다음 거래일
+                d, c = hit
+                rows.append({"date": d.isoformat(), "ticker": sym, "amount_krw": round(amt), "price_usd": round(c, 2), "fx": 1,
+                             "shares": round(amt / c, 8), "add": 1, "src": "est", "account": str(p.get("account") or "ISA")})
+            y, m = (y + 1, 1) if m == 12 else (y, m + 1)
+    return rows
+
+
 def main() -> None:
     today = dt.datetime.now(KST).date()
     tickers = all_tickers()
-    for p in load_yaml("settings.yml").get("auto_buys") or []:
-        tickers.setdefault(str(p["ticker"]), str(p["ticker"]))
+    st = load_yaml("settings.yml")
+    for p in (st.get("auto_buys") or []) + (st.get("monthly_buys") or []):
+        tickers.setdefault(str(p["ticker"]), str(p.get("name") or p["ticker"]))
 
     out_tickers = {}
     for sym, name in tickers.items():
@@ -266,8 +291,12 @@ def main() -> None:
         ab = auto_buys(fxs, today)
     except Exception as e:
         print(f"자동 매수 계산 실패: {e}")
+    try:
+        ab += monthly_buys(today)
+    except Exception as e:
+        print(f"월 적립 계산 실패: {e}")
     with (DATA / "autobuys.csv").open("w", encoding="utf-8", newline="") as f:
-        w = csv.DictWriter(f, fieldnames=["date", "ticker", "amount_krw", "price_usd", "fx", "shares", "add", "src"])
+        w = csv.DictWriter(f, fieldnames=["date", "ticker", "amount_krw", "price_usd", "fx", "shares", "add", "src", "account"], restval="")
         w.writeheader()
         w.writerows(ab)
     extra: dict[str, float] = {}
