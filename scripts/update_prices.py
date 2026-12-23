@@ -155,7 +155,13 @@ def cash_total(today: dt.date) -> float:
 
 def auto_buys(fxs: pd.Series, today: dt.date) -> list[dict]:
     """settings.yml 의 auto_buys → 미국 거래일마다 시가·환율로 산 것으로 추정한 기록."""
-    plans = load_yaml("settings.yml").get("auto_buys") or []
+    st = load_yaml("settings.yml")
+    plans = st.get("auto_buys") or []
+    # 자동 주문을 잠시 끈 날 (미국 날짜). "2026-12-23" 이면 전 종목, "2026-12-23 VOO" 면 그 종목만
+    skip: set[tuple[str, str]] = set()
+    for x in st.get("auto_buy_skip") or []:
+        parts = str(x).split()
+        skip.add((parts[0], parts[1].upper() if len(parts) > 1 else "*"))
     # 토스 매수 알림으로 들어온 실제 매수 (data/buys.csv) — 있으면 추정치 대신 사용
     actual: dict[tuple[str, str], tuple[float, float]] = {}
     bp = DATA / "buys.csv"
@@ -190,6 +196,8 @@ def auto_buys(fxs: pd.Series, today: dt.date) -> list[dict]:
                 krw, usd = actual[key]; used.add(key)
                 rows.append({"date": d.isoformat(), "ticker": sym, "amount_krw": round(krw), "price_usd": round(price, 4),
                              "fx": round(krw / usd, 2), "shares": round(usd / price, 8), "add": 0 if as_of and d < as_of else 1, "src": "actual"})
+                continue
+            if (d.isoformat(), "*") in skip or (d.isoformat(), sym.upper()) in skip:
                 continue
             rows.append({"date": d.isoformat(), "ticker": sym, "amount_krw": round(amt),
                          "price_usd": round(price, 4), "fx": round(fx, 2), "shares": round(amt * BUY_RATE / fx / price, 8),
