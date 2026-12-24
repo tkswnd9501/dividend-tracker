@@ -1,3 +1,4 @@
 date,ticker,amount,currency,gross,reinvest_ticker,reinvest_qty,reinvest_price_usd,memo
 2026-12-15,SCHD,0.12,USD,0.14,,,,외국납부세금 $0.02
 2026-12-18,SPYI,0.18,USD,,,,,디스코드 자동 기록
+2026-12-25,VOO,0.18,USD,,,,,디스코드 자동 기록
