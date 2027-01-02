@@ -232,14 +232,20 @@ def monthly_buys(today: dt.date) -> list[dict]:
             continue
         h = yf.Ticker(sym).history(start=start.isoformat(), end=(end + dt.timedelta(days=1)).isoformat(), auto_adjust=False)
         days = [(pd.Timestamp(i).date(), num(r.get("Close"))) for i, r in h.iterrows()]
+        carry = bool(p.get("carry"))   # 남은 돈을 다음 달 매수에 보태는지 (증권사 설정에 따라)
+        cash = 0.0
         y, m = start.year, start.month
         while dt.date(y, m, 1) <= end:
             target = dt.date(y, m, min(day, 28 if m == 2 else 30 if m in (4, 6, 9, 11) else 31))
             hit = next(((d, c) for d, c in days if d >= target and d >= start and c), None)
             if hit and hit[0] <= end and hit[0] - target < dt.timedelta(days=7):   # 휴일이면 다음 거래일
                 d, c = hit
-                rows.append({"date": d.isoformat(), "ticker": sym, "amount_krw": round(amt), "price_usd": round(c, 2), "fx": 1,
-                             "shares": round(amt / c, 8), "add": 1, "src": "est", "account": str(p.get("account") or "ISA")})
+                budget = amt + (cash if carry else 0)
+                n = int(budget // c)   # 국내 ETF 는 1주 단위
+                cash = budget - n * c if carry else 0
+                if n > 0:
+                    rows.append({"date": d.isoformat(), "ticker": sym, "amount_krw": round(n * c), "price_usd": round(c, 2), "fx": 1,
+                                 "shares": n, "add": 1, "src": "est", "account": str(p.get("account") or "ISA")})
             y, m = (y + 1, 1) if m == 12 else (y, m + 1)
     return rows
 
